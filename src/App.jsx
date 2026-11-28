@@ -18034,7 +18034,7 @@ html[class*="ics-"][class*="ics-"] .txheroico .caticon.caticon.caticon .gll{widt
 .jcolline{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:var(--acc);border-radius:2px}
 .jcolreset{position:absolute;right:4px;top:-26px;pointer-events:auto}
 /* v1.0.19: Kundendatei – 3 px Luft unter „Kunde · Nummer · Ort“ im farbigen Band */
-.custwin .cdhead{padding-bottom:3px}
+.custwin .cdhead{padding-bottom:15px}.custwin .cdhead .grow>small.block{margin-top:2px}
 /* v1.0.20: Vorschau – Lupe, Hand, Maus */
 .docprevwin>.wininner{display:flex;flex-direction:column;overflow:hidden}.docprevwin .sideprev{border-left:0;border-radius:0 0 14px 14px;min-height:0;position:relative}
 .pvtools{display:inline-flex;gap:4px}.pvtools .btn{padding-left:8px;padding-right:8px}

@@ -2,6 +2,9 @@
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.0.27 – Kundendatei: größerer Kopf
+- Kundendatei: farbiger Kopf unten 12 px größer, Zeile „Kunde · Nummer · Ort“ 2 px tiefer
+
 ## v1.0.26 – Besitz: Beleg-Vorschau und Buchung, Journal-Vorschau passt sich an
 - Besitz & Garantie: „Vorschau“ neben Speichern – angedockt als eigenes Fenster in Dokumentgröße, als Popup rechts angehängt
 - Kaufbeleg hängt als 📎 an der Buchung: verknüpfte Kontobuchung wird angezeigt (Öffnen, lösen), passende Buchung (Betrag, Datum ± 5 Tage, Händler) wird zum Verknüpfen vorgeschlagen; der Beleg wird dabei auch an die Buchung gehängt
