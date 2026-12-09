@@ -2251,6 +2251,17 @@ export default function App() {
 function AppMain() {
   const [docs, setDocs] = useState([]);
   const [tab, setTab] = useState("home");
+  // v1.0.29: iPhone – nach dem Wechsel von einer gescrollten Seite auf eine kürzere blieb die alte Scroll-Position stehen,
+  // dadurch rutschten die festen Elemente (Leiste unten, ＋, Zurück) nach oben. Beim Reiterwechsel nach oben, und kürzere Seiten zurückstellen.
+  const tabSeen = useRef(false);
+  useLayoutEffect(() => { if (!tabSeen.current) { tabSeen.current = true; return; } if (scrollY > 0) scrollTo(0, 0); }, [tab]);   // vor den Effekten der Seiten – eigenes Hinscrollen dort bleibt
+  useEffect(() => {
+    const fix = () => { const se = document.scrollingElement || document.documentElement; const max = Math.max(0, se.scrollHeight - innerHeight); if (scrollY > max + 1) scrollTo(0, max); };
+    const t = () => setTimeout(fix, 60);
+    addEventListener("resize", t); visualViewport?.addEventListener("resize", t); addEventListener("pageshow", t); document.addEventListener("visibilitychange", t);
+    const mo = new ResizeObserver(t); mo.observe(document.body);
+    return () => { removeEventListener("resize", t); visualViewport?.removeEventListener("resize", t); removeEventListener("pageshow", t); document.removeEventListener("visibilitychange", t); mo.disconnect(); };
+  }, []);
   // Zurück-Navigation (iPhone/iPad): Stapel der vorigen Reiter, Zurück-Knopf, Wischen vom linken Rand, Browser-Zurück
   const phoneNav = useMedia("(max-width:700px)");
   const touchNav = useMedia("(max-width:700px), (pointer:coarse) and (max-width:1366px)");
