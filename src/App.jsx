@@ -2485,6 +2485,9 @@ function AppMain() {
   const [uniLast, setUniLast] = useState("");
   const appQ = useRef({ files: [], i: 0, contacts: null, running: false });
   const uniFiles = useRef({});
+  // v1.0.28: Warteschlange „Dokument als Kontoauszug auswerten“
+  const [stmtDocQ, setStmtDocQ] = useState([]);
+  const queueStmtDocs = (ds) => setStmtDocQ((q) => [...q, ...ds.filter((d) => d && !q.some((x) => x.id === d.id))]);
   const enqueueStmt = (f) => { const q = appQ.current; q.files.push(f); if (!q.running) { q.running = true; nextAppImp(); } else setAccBusy((b) => b && { ...b, total: q.files.length, n: q.files.length - q.i + 1 }); };
   const STMT_RE = /\.(csv|txt|tsv|xml|sta|mt940|940|ofx|qfx|qif|json|xlsx|xlsm|xls)$/i;
   const nextAppImp = async () => {
@@ -2812,11 +2815,9 @@ function AppMain() {
           else if (act === "open") setOpenId(cd.doc.id);
         });
       } }
-      const uf = uniFiles.current[doc.id];
-      if (uf) {
-        delete uniFiles.current[doc.id];
-        if (done.docType === "Kontoauszug") { notify(`KI hat einen Kontoauszug erkannt: „${done.title}“ – Umsätze werden importiert`); uf.__ai = true; enqueueStmt(uf); }
-      }
+      if (uniFiles.current[doc.id]) delete uniFiles.current[doc.id];
+      // v1.0.28: egal über welchen Weg hochgeladen – erkannter Kontoauszug wird als DIESES Dokument ausgewertet (kein zweites Dokument)
+      if (done.docType === "Kontoauszug" && !done.stmt && !done.dupOf && /pdf|image/.test(done.mimeType || "")) { notify(`KI hat einen Kontoauszug erkannt: „${done.title}“ – wird ausgewertet`); queueStmtDocs([done]); }
       if (doc.receiptFlow) {
         // Reiter „Ausgabe“: Buchung entsteht erst beim Speichern. Aus der Buchungsdetailansicht gescannt: Buchung existiert schon → Positionen übernehmen
         const lt = txsRef.current.find((t) => t.docId === done.id);
@@ -3019,7 +3020,7 @@ function AppMain() {
           onUpload={async (file, o) => (await onFiles([file], { ...(o || {}), stay: true, receipt: true }))[0]}
           onLink={async (txId, docId) => { await linkTx(txId, docId); const d = docsRef.current.find((x) => x.id === docId); if (d?.receiptFlow) await saveDoc({ ...d, receiptFlow: false, paid: true }); }} />}
         {tab === "auszuege" && <StbPage only="auszuege" txs={txs} accounts={accounts} setAccounts={setAccounts} docs={active} saveDoc={saveDoc} updateTx={updateTx} updateTxs={updateTxs} importTxs={importTxs} getTxs={() => txsRef.current}
-          categories={categories} token={token} notify={notify} setTab={setTab} onOpen={setOpenId} openTx={(t) => setStbTx(t)} />}
+          categories={categories} token={token} notify={notify} setTab={setTab} onOpen={setOpenId} openTx={(t) => setStbTx(t)} stmtFromDocs={queueStmtDocs} />}
         {tab === "steuer" && <StbPage txs={txs} accounts={accounts} setAccounts={setAccounts} docs={active} saveDoc={saveDoc} updateTx={updateTx} updateTxs={updateTxs} importTxs={importTxs} getTxs={() => txsRef.current}
           categories={categories} token={token} notify={notify} setTab={setTab} onOpen={setOpenId} openTx={(t) => setStbTx(t)} />}
         {tab === "firma" && <BizReport docs={active} txs={txs} accounts={accounts} notify={notify} setTab={setTab} editing={boardEdit === tab} setEditing={(v) => setBoardEdit(v ? tab : null)} />}
@@ -3052,6 +3053,7 @@ function AppMain() {
         try { setImp({ file: f, result: await parseFile(f, ls.get("mappings", {})) }); } catch (err) { notify("Datei nicht lesbar: " + err.message); }
       }} />
       {imp && <ImportSheet imp={imp} accounts={accounts} setAccounts={setAccounts} importTxs={importTxs} token={token} notify={notify} onClose={() => { const u = imp.uni; setImp(null); if (u) setTimeout(nextAppImp, 50); }} />}
+      {!imp && stmtDocQ[0] && <StmtDocRun key={stmtDocQ[0].id} doc={docsRef.current.find((d) => d.id === stmtDocQ[0].id) || stmtDocQ[0]} left={stmtDocQ.length} accounts={accounts} txs={txs} getTxs={() => txsRef.current} importTxs={importTxs} saveDoc={saveDoc} updateTxs={updateTxs} categories={categories} token={token} notify={notify} onNext={() => setStmtDocQ((q) => q.slice(1))} />}
       <input ref={fileInput} type="file" accept="application/pdf,image/*,.xml,application/xml,text/xml" multiple hidden
         onChange={(e) => { const l = pendingLink.current; pendingLink.current = null; onFiles(e.target.files, l ? { linkTx: l } : {}); e.target.value = ""; }} />
       {fabOpen && <div className="fabmenu-bg" onClick={() => setFabOpen(false)} />}
@@ -9515,7 +9517,18 @@ function StmtWin({ doc, txs, accounts, docs, saveDoc, updateTx, updateTxs, openT
     </>, document.querySelector(".app") || document.body);
 }
 /* Kontoauszug hochladen: auslesen → Konto wählen → abgleichen → KI-Zuordnung */
-function StmtImportWin({ file, accounts, txs, getTxs, importTxs, saveDoc, updateTxs, categories, token, notify, onDone, onClose }) {
+// v1.0.28: ein schon abgelegtes Dokument als Kontoauszug auswerten (Datei aus der Ablage laden, dann wie gewohnt)
+function StmtDocRun({ doc, onNext, left, ...p }) {
+  const [file, setFile] = useState(null);
+  useEffect(() => { (async () => {
+    if (doc.stmt || doc.deletedAt) return onNext();
+    const b = await db.getFile(doc.id).catch(() => null);
+    if (!b) { p.notify?.(`„${doc.title || doc.fileName}“: Datei nicht gefunden`); return onNext(); }
+    setFile(new File([b], doc.fileName || (doc.title || "Kontoauszug") + ".pdf", { type: b.type || doc.mimeType || "application/pdf" }));
+  })(); }, []);
+  return file ? <StmtImportWin file={file} existing={doc} left={left} {...p} onDone={onNext} onClose={onNext} /> : null;
+}
+function StmtImportWin({ file, accounts, txs, getTxs, importTxs, saveDoc, updateTxs, categories, token, notify, onDone, onClose, existing, left }) {
   const [st, setSt] = useState({ step: "read" }), [accId, setAccId] = useState(""), [addMissing, setAddMissing] = useState(true), [useAi, setUseAi] = useState(true);
   const bankAccs = accounts.filter((a) => !["cash", "broker"].includes(a.kind));
   const blobRef = useRef(null);
@@ -9562,28 +9575,37 @@ function StmtImportWin({ file, accounts, txs, getTxs, importTxs, saveDoc, update
       // KI-Ergebnis auf Buchungen übertragen, die noch nicht selbst zugeordnet sind
       const upd = lines.filter((l) => l.txId && l.scope && !(tm.get(l.txId)?.scope && !tm.get(l.txId)?.scopeSrc)).map((l) => ({ ...tm.get(l.txId), scope: l.scope, scopeSrc: "ki", scopeWhy: l.reason || undefined }));
       if (upd.length) await updateTxs(upd);
-      const from = lines[0].date, to = lines[lines.length - 1].date, blob = blobRef.current, id = uid();
+      const from = lines[0].date, to = lines[lines.length - 1].date, blob = blobRef.current, id = existing?.id || uid();
       const cat = categories.find((c) => /kontoausz/i.test(c)) || categories.find((c) => /bank|konto/i.test(c)) || "Sonstiges";
       const doc = { id, createdAt: new Date().toISOString(), fileName: file.name, mimeType: blob.type, size: blob.size, title: stmtTitle(acc?.name || st.inst || "Konto", from, to), category: cat, docType: "Kontoauszug",
         tags: ["kontoauszug"], deadlines: [], sender: st.inst || acc?.name || "", documentDate: to, amount: null, direction: "keine", paid: false, notes: "", status: "done", scope: acc?.use === "firma" ? "firma" : "privat",
         summary: `Kontoauszug ${acc?.name || ""} mit ${lines.length} Buchungen`, stmt: { accountId: accId, from, to, months: monthsBetween(from, to), lines, at: new Date().toISOString() } };
-      try { doc.thumb = await makeThumb(blob); } catch {}
-      doc.fileHash = file.__hash || (await sha256Hex(file)); doc.blobHash = blob === file ? doc.fileHash : await sha256Hex(blob);
+      if (existing) {   // v1.0.28: das vorhandene Dokument wird zum Kontoauszug – Datei, Notizen, eigene Angaben bleiben
+        Object.assign(doc, { ...existing, title: doc.title, docType: "Kontoauszug", category: existing.category || doc.category, tags: [...new Set([...(existing.tags || []), "kontoauszug"])],
+          sender: existing.sender || doc.sender, documentDate: to, amount: null, direction: "keine", scope: doc.scope, summary: existing.summary || doc.summary, stmt: doc.stmt, status: "done" });
+      } else {
+        try { doc.thumb = await makeThumb(blob); } catch {}
+        doc.fileHash = file.__hash || (await sha256Hex(file)); doc.blobHash = blob === file ? doc.fileHash : await sha256Hex(blob);
+      }
       // v0.99.49: gleiches Konto + gleicher Zeitraum schon abgelegt?
-      const sd = dupCfgGet().stmtMode !== "keep" ? findStmtDup(accId, from, to) : null;
+      const sd = dupCfgGet().stmtMode !== "keep" ? findStmtDup(accId, from, to, existing?.id) : null;
       if (sd) {
         const act = dupCfgGet().stmtMode === "skip" ? "skip" : (await dupCtx.ask({ kind: "stmtPeriod", existing: sd, acc: acc?.name || "Konto", from, to })).act;
-        if (act === "skip") { notify?.("Buchungen abgeglichen – PDF nicht nochmal abgelegt"); onDone(sd); return; }
+        if (act === "skip") {
+          if (existing) { await saveDoc({ ...existing, deletedAt: new Date().toISOString() }); notify?.("Diesen Auszug gab es schon – Buchungen abgeglichen, doppelte Datei in den Papierkorb"); }
+          else notify?.("Buchungen abgeglichen – PDF nicht nochmal abgelegt");
+          onDone(sd); return; }
         if (act === "replace") await saveDoc({ ...sd, deletedAt: new Date().toISOString() });
       }
-      await db.putFile(id, blob); await saveDoc(doc);
+      if (!existing) await db.putFile(id, blob);
+      await saveDoc(doc);
       notify?.(`Auszug gespeichert · ${lines.filter((l) => l.txId).length}/${lines.length} Zeilen zugeordnet${lines.some((l) => l.box) ? "" : " · keine Positionen im PDF gefunden"}`);
       onDone(doc);
     } catch (e) { setSt((s) => ({ ...s, step: "error", err: e.message })); }
   }
   return createPortal(
     <Win id="stmtimp" onClose={onClose} dirty={false} small defW={560} stay>
-      <div className="panelhead"><b>Kontoauszug hinzufügen</b><XBtn /></div>
+      <div className="panelhead"><b>{existing ? "Kontoauszug auswerten" : "Kontoauszug hinzufügen"}{left > 1 ? <small className="muted"> · noch {left}</small> : null}</b><XBtn /></div>
       <p className="muted small one">📄 {file.name}</p>
       {st.step === "read" && <div className="dpload">Claude liest den Auszug aus …</div>}
       {st.step === "work" && <div className="dpload">{st.msg}</div>}
@@ -9594,7 +9616,7 @@ function StmtImportWin({ file, accounts, txs, getTxs, importTxs, saveDoc, update
         <p className="small">{matched.length - missing.length} Zeilen passen zu vorhandenen Buchungen{missing.length ? `, ${missing.length} fehlen in der App` : " ✓"}.</p>
         {missing.length > 0 && <label className="check"><input type="checkbox" checked={addMissing} onChange={(e) => setAddMissing(e.target.checked)} /> Fehlende {missing.length} Buchungen ins Konto übernehmen</label>}
         <label className="check"><input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} /> ✨ Firmenausgaben mit KI markieren</label>
-        <small className="muted block">Schon selbst zugeordnete Buchungen bleiben unverändert. Das Original-PDF wird unter Dokumente abgelegt.</small>
+        <small className="muted block">Schon selbst zugeordnete Buchungen bleiben unverändert. {existing ? "Das Dokument bleibt, wo es ist, und erscheint zusätzlich unter Kontoauszüge." : "Das Original-PDF wird unter Dokumente abgelegt."}</small>
         <div className="actions"><button className="btn primary" disabled={!accId} onClick={run}>Übernehmen</button><button className="btn" onClick={onClose}>Abbrechen</button></div>
       </>)}
     </Win>, document.querySelector(".app") || document.body);
@@ -11069,7 +11091,7 @@ function StbItemsWin({ req, x, docs, txs, updateTx, openTx, onOpenDoc, onClose, 
       <div className="panelhead"><b className="clamp">{pv.title}</b><XBtn /></div><SidePreview d={pv} noPrint /></Win>, document.querySelector(".app") || document.body)}
   </Win>, document.querySelector(".app") || document.body);
 }
-function StbPage({ txs, accounts, docs, saveDoc, updateTx, updateTxs, importTxs, getTxs, categories, token, notify, setTab, onOpen, openTx, setAccounts, only }) {
+function StbPage({ txs, accounts, docs, saveDoc, updateTx, updateTxs, importTxs, getTxs, categories, token, notify, setTab, onOpen, openTx, setAccounts, only, stmtFromDocs }) {
   const mob = useMobileBeta();
   const [sec0, setSec] = useLsState("stbSec", "monate");
   const sec = only || sec0;
@@ -11256,9 +11278,12 @@ function StbPage({ txs, accounts, docs, saveDoc, updateTx, updateTxs, importTxs,
     } catch (e) { notify("Drucken fehlgeschlagen: " + e.message); } finally { setStmBusy(""); }
   }
   const nowM = todayISO().slice(0, 7);
+  const stmtTodo = stmtFromDocs ? docs.filter((d) => !d.deletedAt && !d.stmt && d.docType === "Kontoauszug" && d.status !== "processing" && /pdf|image/.test(d.mimeType || "")) : [];
   const auszuege = (
     <div className="stbstmts">
       {uploadInput}
+      {stmtTodo.length > 0 && <div className="fwbanner"><span>🏦 <b>{stmtTodo.length} Kontoauszug{stmtTodo.length > 1 ? "e" : ""}</b> unter Dokumente {stmtTodo.length > 1 ? "sind" : "ist"} noch nicht ausgewertet</span><span className="grow" />
+        <button className="btn sm" onClick={() => stmtFromDocs(stmtTodo)}>Jetzt übernehmen</button></div>}
       <DropField onFiles={(l) => addStmtFiles(l)} title="Kontoauszüge hierher ziehen" what="PDF & Fotos" />
       <div className="row stbtoolbar">
         {stmtAccs.length > 1 && <PSelect value={accF} onChange={(e) => setAccF(e.target.value)}><option value="">Alle Konten</option>{stmtAccs.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</PSelect>}

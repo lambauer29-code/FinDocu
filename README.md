@@ -2,6 +2,11 @@
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.0.28 – Kontoauszüge aus Dokumenten landen im Reiter Kontoauszüge
+- Erkennt die KI beim Einlesen einen Kontoauszug – egal ob über Universal-Ablage, Dokumente, Journal, Scan oder überwachten Ordner –, wird genau dieses Dokument ausgewertet (Konto, Zeilen-Abgleich, fehlende Buchungen) und erscheint unter Kontoauszüge. Es entsteht kein zweites Dokument mehr; Notizen und eigene Angaben bleiben.
+- Reiter Kontoauszüge: Hinweis „X Kontoauszüge unter Dokumente noch nicht ausgewertet“ mit „Jetzt übernehmen“ – arbeitet sie nacheinander im gewohnten Fenster ab.
+- Gleicher Zeitraum schon vorhanden und „überspringen“ gewählt → die doppelte Datei kommt in den Papierkorb.
+
 ## v1.0.27 – Kundendatei: größerer Kopf
 - Kundendatei: farbiger Kopf unten 12 px größer, Zeile „Kunde · Nummer · Ort“ 2 px tiefer
 
