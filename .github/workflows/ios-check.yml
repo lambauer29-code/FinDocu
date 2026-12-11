@@ -1,0 +1,65 @@
+# Prüft, ob die iPhone-/iPad-App kompiliert (Simulator-Build, ohne Signatur).
+# Ergebnis ist KEINE installierbare App – die baut man am Mac mit `npm run ios:dev` (siehe APP-BAUEN.md).
+# Läuft bei Änderungen am App-Code oder manuell: Actions → „iOS-Testbuild“ → Run workflow.
+name: iOS-Testbuild
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/**"
+      - "src/**"
+      - "package.json"
+      - ".github/workflows/ios-check.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-check
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ios
+
+      - run: npm ci
+
+      - name: Xcodegen installieren
+        run: brew install xcodegen || true
+
+      - name: iOS-Projekt anlegen
+        run: |
+          rm -rf src-tauri/gen/apple
+          npx tauri ios init --ci
+
+      - name: Für den Simulator bauen (ohne Signatur)
+        run: |
+          npx vite build
+          npx tauri ios build --debug --target aarch64-sim --ci 2>&1 | tee ios-build.log
+        env:
+          CODE_SIGNING_ALLOWED: "NO"
+
+      - name: Log hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: |
+            ios-build.log
+            src-tauri/gen/apple/build/**/*.log
+          if-no-files-found: ignore
