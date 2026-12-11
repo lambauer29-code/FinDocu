@@ -4,7 +4,8 @@ import PackageDescription
 let package = Package(
   name: "tauri-plugin-findocu-ios",
   platforms: [
-    .iOS(.v15)
+    .macOS(.v10_13),
+    .iOS(.v13)
   ],
   products: [
     .library(

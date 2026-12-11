@@ -51,6 +51,7 @@ jobs:
         run: |
           npx vite build
           npx tauri ios build --debug --target aarch64-sim --ci 2>&1 | tee ios-build.log
+          if grep -qE "BUILD FAILED|error: " ios-build.log; then echo "::error::iOS-Build fehlgeschlagen"; exit 1; fi
         env:
           CODE_SIGNING_ALLOWED: "NO"
 
