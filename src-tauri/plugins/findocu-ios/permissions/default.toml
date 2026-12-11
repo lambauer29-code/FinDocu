@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Alle FinDocu-Funktionen für iPhone und iPad"
+permissions = ["allow-print-pdf", "allow-share-files", "allow-preview-file"]

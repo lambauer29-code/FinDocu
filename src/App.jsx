@@ -20,7 +20,7 @@ import { loadImage, detectCorners, warp, applyFilter, toJpeg, pagesToPdf, shrink
 import { parseReceiptQR, pastOrToday } from "./receipt.js";
 import { saveBlob, downloadCsv, downloadXlsx, tablePdf, zipBlob, vcardText, csvBlob, xlsxBlob, setPdfBrand } from "./exports.js";
 import { PROVIDERS, PROVIDER_LIST, syncCfg, setSyncCfg, syncOn, syncNow, oauthLogin, oauthConfig, setupKey, cloudState, disconnect, remoteDevices, defaultDeviceName, deviceId, kvGet, changePassword, readCloudContacts, contactsAvailable, logoutContacts } from "./sync.js";
-import { canUpdate, appVersion, checkUpdate, installUpdate, hasDisk, native, isTauri, isMacApp, isWinApp, tempFiles, saveFilesToFolder } from "./platform.js";
+import { canUpdate, appVersion, checkUpdate, installUpdate, hasDisk, native, isTauri, isMacApp, isWinApp, isIOSApp, ios, tempFiles, saveFilesToFolder } from "./platform.js";
 /* v0.99.103: Rückfragen & Eingaben. Im Browser die gewohnten Fenster; in der Mac/Windows-App eigene Dialoge –
    dort ist das System-confirm() nicht blockierend (lieferte immer „ja“) und prompt() gar nicht verfügbar. */
 function uiDialog(msg, { input = false, value = "", ok = "OK", cancel = "Abbrechen" } = {}) {
@@ -175,6 +175,11 @@ function downloadFiles(files) {
 let lastPtr = { x: innerWidth / 2, y: 120 };
 if (typeof window !== "undefined") window.addEventListener("pointerdown", (e) => { lastPtr = { x: e.clientX, y: e.clientY }; }, true);
 // v1.0.0 Mac-App: System-Teilen-Menü (AirDrop, Mail, Nachrichten, WhatsApp …) mit der Datei als Anhang
+// v1.1.0 iPhone/iPad-App: System-Teilen-Menü (AirDrop, Mail, „In Dateien sichern“ …)
+async function iosShare(files, notify) {
+  try { const paths = await tempFiles(files); await ios("share_files", { paths, x: lastPtr.x, y: lastPtr.y }); }
+  catch (e) { notify?.("Teilen fehlgeschlagen: " + (e.message || e)); }
+}
 async function macShare(files, notify) {
   let paths = [];
   try { paths = await tempFiles(files); await native("share_files", { paths, x: lastPtr.x, y: lastPtr.y }); }
@@ -234,6 +239,8 @@ async function blobToImages(b, width = 1700, max = 60) {
   return srcs;
 }
 async function printImages(srcs, title = "Dokument") {
+  // v1.1.0 iPhone/iPad-App: als PDF über AirPrint (das WebView druckt dort nicht)
+  if (isIOSApp) { const bl = []; for (const u of srcs) { try { bl.push(await (await fetch(u)).blob()); } catch {} } return printBlobs(bl, title); }
   // v1.0.0 Mac/Windows-App: der Druck aus einem unsichtbaren Rahmen wird dort ignoriert → Seiten in eine eigene Druckansicht der App legen
   if (isTauri) {
     document.getElementById("tprint")?.remove();
@@ -264,7 +271,7 @@ if (import.meta.env.VITE_E2E) window.__fd = { shareDocs: (...a) => shareDocs(...
 async function printBlobs(blobs, title = "Dokument") {
   blobs = blobs.filter(Boolean); if (!blobs.length) return;
   const viaImages = async () => { const imgs = []; for (const b of blobs) imgs.push(...(await blobToImages(b, 1700, 200))); return printImages(imgs, title); };
-  if (!isMacApp && !isWinApp) return viaImages();
+  if (!isMacApp && !isWinApp && !isIOSApp) return viaImages();
   try {
     let out;
     if (blobs.length === 1 && blobs[0].type === "application/pdf") out = blobs[0];   // Original unverändert
@@ -296,7 +303,7 @@ async function printBlobs(blobs, title = "Dokument") {
     }
     const name = String(title || "Dokument").replace(/\.(pdf|png|jpe?g|heic|heif|webp|gif|tiff?)$/i, "").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) + ".pdf";
     const [path] = await tempFiles([new File([out], name, { type: "application/pdf" })]);
-    await native("print_pdf", { path, title: String(title || "Dokument") });
+    await (isIOSApp ? ios("print_pdf", { path, title: String(title || "Dokument") }) : native("print_pdf", { path, title: String(title || "Dokument") }));   // v1.1.0 iPhone/iPad: AirPrint
   } catch (e) { if (isWinApp) return viaImages(); alert("Drucken nicht möglich: " + (e.message || e)); }
 }
 async function printDoc(d, notify) {
@@ -313,7 +320,7 @@ function PdfViewWin({ data, onClose }) {
   return (
     <Win id="pdfview" defW={760} onClose={onClose} dirty={false} className="pdfviewwin" stay={!!data.stay}>
       <div className="panelhead"><b className="clamp">{data.title || data.name}</b>
-        <button className="btn" title="Drucken" onClick={() => (hasDisk ? printBlobs([data.blob], data.title) : pages && printImages(pages, data.title))}><IcoPrint /></button>
+        <button className="btn" title="Drucken" onClick={() => ((hasDisk || isIOSApp) ? printBlobs([data.blob], data.title) : pages && printImages(pages, data.title))}><IcoPrint /></button>
         <button className="btn" title="Teilen / Sichern" onClick={() => sharePdf(data.blob, data.name, data.title, data.to)}><IcoShare /></button>
         <XBtn /></div>
       <div className="dpages">
@@ -2556,7 +2563,7 @@ function AppMain() {
     if ((stmts.length || contacts.length) && !q.running) { q.running = true; setTimeout(nextAppImp, docs.length ? 300 : 0); }
   }
   const [imp, setImp] = useState(null);
-  shareUi = isMacApp ? (d) => macShare(d.files, notify) : setShareData;
+  shareUi = isMacApp ? (d) => macShare(d.files, notify) : isIOSApp ? (d) => iosShare(d.files, notify) : setShareData;
   // bestehende Rechnungsbelege einmalig in „Ausgangsrechnung“ verschieben
   useEffect(() => {
     if (ls.get("migAusg", false) || !docs.length || !categories.includes("Ausgangsrechnung")) return;

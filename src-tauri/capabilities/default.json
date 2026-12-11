@@ -149,52 +149,6 @@
       ]
     },
     {
-      "identifier": "fs:allow-watch",
-      "allow": [
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "/Volumes/**"
-        },
-        {
-          "path": "$DOCUMENT/**"
-        },
-        {
-          "path": "$DOWNLOAD/**"
-        },
-        {
-          "path": "$DESKTOP/**"
-        },
-        {
-          "path": "**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-unwatch",
-      "allow": [
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "/Volumes/**"
-        },
-        {
-          "path": "$DOCUMENT/**"
-        },
-        {
-          "path": "$DOWNLOAD/**"
-        },
-        {
-          "path": "$DESKTOP/**"
-        },
-        {
-          "path": "**"
-        }
-      ]
-    },
-    {
       "identifier": "fs:allow-exists",
       "allow": [
         {

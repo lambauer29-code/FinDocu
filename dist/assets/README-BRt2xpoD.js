@@ -2,6 +2,12 @@ const e=`# FinDocu – Finanzen und Dokumente (PWA)
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.1.0 – Grundlage für die iPhone-/iPad-App
+FinDocu lässt sich jetzt als eigene App für iPhone und iPad bauen (eine App für beide). In der App: Drucken über AirPrint, Teilen/Sichern in „Dateien“ über das iOS-Teilen-Menü, Dokumentvorschau mit der iOS-Schnellansicht. Anleitung in APP-BAUEN.md. Web, Mac- und Windows-App unverändert.
+
+## v1.0.29 – iPhone: Leiste unten verrutscht nicht mehr
+- Wechselte man von einer nach unten gescrollten Seite (z. B. Privat) auf eine kürzere (z. B. Dokumente), blieb die alte Scroll-Position stehen und die Leiste unten, ＋ und Zurück rutschten nach oben. Beim Reiterwechsel wird jetzt nach oben gestellt, kürzer gewordene Seiten werden zurückgesetzt.
+
 ## v1.0.28 – Kontoauszüge aus Dokumenten landen im Reiter Kontoauszüge
 - Erkennt die KI beim Einlesen einen Kontoauszug – egal ob über Universal-Ablage, Dokumente, Journal, Scan oder überwachten Ordner –, wird genau dieses Dokument ausgewertet (Konto, Zeilen-Abgleich, fehlende Buchungen) und erscheint unter Kontoauszüge. Es entsteht kein zweites Dokument mehr; Notizen und eigene Angaben bleiben.
 - Reiter Kontoauszüge: Hinweis „X Kontoauszüge unter Dokumente noch nicht ausgewertet“ mit „Jetzt übernehmen“ – arbeitet sie nacheinander im gewohnten Fenster ab.

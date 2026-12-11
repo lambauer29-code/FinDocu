@@ -4,7 +4,7 @@
    Mac/Windows-App (Tauri): Ordnerpfad + Datei-Ereignisse (plugin-fs watch) + Prüfung als Rückfall
    Dateien im Ordner werden nur gelesen – nie verschoben oder gelöscht.
    ============================================================ */
-import { isTauri } from "./platform.js";
+import { isTauri, isIOSApp } from "./platform.js";
 
 const DBN = "findocu-watch";
 let dbp = null;
@@ -23,7 +23,7 @@ export async function resetAll() { memH = null; await op("seen", "readwrite", (s
 
 let memH = null;   // Handle im Speicher halten (spart IndexedDB-Lesezugriffe)
 const getH = async () => memH || (memH = (await kvGet("handle")) || null);
-export const fwSupported = () => isTauri || (typeof window !== "undefined" && "showDirectoryPicker" in window);
+export const fwSupported = () => (isTauri && !isIOSApp) || (!isTauri && (typeof window !== "undefined" && "showDirectoryPicker" in window));
 export const fwKind = () => (isTauri ? "app" : "web");
 export const FW_EXT = /\.(pdf|jpe?g|png|heic|heif|webp|gif|tiff?|xml|csv|tsv|xlsx?|sta|mt940|940|camt|ofx|qif|vcf|ics|txt)$/i;
 const skipName = (n) => /^(\.|~\$|\$)/.test(n) || /\.(tmp|crdownload|part|download|icloud)$/i.test(n);

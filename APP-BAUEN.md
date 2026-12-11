@@ -49,11 +49,15 @@ Im Projektordner:
 Zusätzlich nötig: **volles Xcode** aus dem App Store (einmal starten, Lizenz bestätigen) und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim` sowie `brew install cocoapods`.
 
-1. `npm run ios:init` – legt `src-tauri/gen/apple` an (diesen Ordner danach ins Repo übernehmen)
-2. In Xcode einmal mit der Apple-ID anmelden (Xcode → Settings → Accounts)
-3. iPhone per Kabel anschließen, Entwicklermodus am iPhone einschalten
-4. `npm run ios:dev` → Team auswählen, App wird aufs iPhone installiert
-- Mit kostenloser Apple-ID läuft die App 7 Tage, dann erneut `npm run ios:dev`.
+1. `npm install` und `rm -rf src-tauri/gen/apple` (falls ein alter Stand da ist)
+2. `npm run ios:init` – legt `src-tauri/gen/apple` neu an (inkl. FinDocu-iOS-Plugin für Drucken/Teilen/Vorschau)
+3. In Xcode einmal mit der Apple-ID anmelden (Xcode → Settings → Accounts) – ergibt das „Personal Team“
+4. iPhone/iPad per Kabel anschließen, „Diesem Computer vertrauen“, Entwicklermodus einschalten
+   (Einstellungen → Datenschutz & Sicherheit → Entwicklermodus, Neustart)
+5. `npm run ios:dev` → bei der Frage nach dem Team das Personal Team wählen
+6. Beim ersten Start am Gerät: Einstellungen → Allgemein → VPN & Geräteverwaltung → Entwickler-App vertrauen
+- Eine App für iPhone und iPad (universal).
+- Mit kostenloser Apple-ID läuft die App 7 Tage, dann erneut `npm run ios:dev` (Daten bleiben erhalten).
 - Dauerhaft / TestFlight: Apple Developer Program (ca. 99 $/Jahr), dann `npm run ios:build`.
 
 ## Daten in die App bringen

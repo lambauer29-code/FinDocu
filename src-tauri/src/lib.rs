@@ -42,6 +42,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_notification::init())
+        // v1.1.0: iPhone/iPad – Drucken (AirPrint), Teilen, Vorschau (Swift-Modul plugins/findocu-ios)
+        .plugin(tauri_plugin_findocu_ios::init())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

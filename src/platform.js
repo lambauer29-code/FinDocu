@@ -4,6 +4,12 @@
    die FinDocu-Installation auf Vercel (über das HTTP-Plugin, ohne Browser-CORS).
    ============================================================ */
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+// v1.1.0: iPhone/iPad-App (iPadOS meldet sich im WebView oft als „Macintosh“ – dann verraten es die Touch-Punkte)
+const UA = typeof navigator !== "undefined" ? navigator.userAgent : "";
+export const isIOSApp = isTauri && (/iPhone|iPad|iPod/i.test(UA) || (/Macintosh/i.test(UA) && (navigator.maxTouchPoints || 0) > 1));
+const isDesktopApp = isTauri && !isIOSApp && !/Android/i.test(UA);
+// iOS-Funktionen der App (Swift-Modul src-tauri/plugins/findocu-ios)
+export const ios = (cmd, args) => native("plugin:findocu-ios|" + cmd, args);
 // Adresse der eigenen Vercel-Installation (für Server-Funktionen und die Anmelde-Rückkehr)
 export const API_BASE = import.meta.env.VITE_API_BASE || "https://fido-five.vercel.app";
 
@@ -12,7 +18,8 @@ export async function installPlatform() {
   if (!isTauri) return;
   document.documentElement.classList.add("tauri");
   // macOS: Fenster ohne Titelleiste (Ampel-Knöpfe liegen über der App) – oben ein Streifen zum Verschieben des Fensters
-  if (/Mac/i.test(navigator.platform || navigator.userAgent) && !/iPhone|iPad/i.test(navigator.userAgent)) {
+  if (isIOSApp) document.documentElement.classList.add("tios");
+  if (isDesktopApp && /Mac/i.test(navigator.platform || navigator.userAgent)) {
     document.documentElement.classList.add("tmac");
     const strip = document.createElement("div");
     strip.className = "tdrag"; strip.setAttribute("data-tauri-drag-region", "");
@@ -56,6 +63,8 @@ export async function installPlatform() {
 const EXT = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", "text/csv": "csv", "application/json": "json", "text/calendar": "ics" };
 // Datei speichern: System-Dialog „Sichern unter …“
 export async function saveFile(blob, name) {
+  // iPhone/iPad: kein „Sichern unter“ – Teilen-Menü mit „In Dateien sichern“
+  if (isIOSApp) { const [path] = await tempFiles([new File([blob], name || "FinDocu-Datei", { type: blob.type })]); await ios("share_files", { paths: [path] }); return true; }
   const { save } = await import("@tauri-apps/plugin-dialog");
   const path = await save({ defaultPath: name });
   if (!path) return false;
@@ -72,6 +81,7 @@ export async function openBlob(blob, name) {
   await mkdir(dir, { recursive: true }).catch(() => {});
   const file = await join(dir, name || `FinDocu-${Date.now()}.${EXT[blob.type] || "bin"}`);
   await writeFile(file, new Uint8Array(await blob.arrayBuffer()));
+  if (isIOSApp) return ios("preview_file", { path: file });   // iPhone/iPad: Vorschau (Quick Look)
   await openPath(file);
 }
 
@@ -92,7 +102,7 @@ export async function onDeepLink(handler) {
 
 /* ---------- Selbst-Update (nur Mac/Windows-App) ----------
    Neue Versionen kommen aus den GitHub-Releases (gebaut von .github/workflows/app-build.yml). */
-export const canUpdate = isTauri && !/iPhone|iPad|Android/i.test(navigator.userAgent);
+export const canUpdate = isDesktopApp;
 export async function appVersion() {
   if (!isTauri) return null;
   const { getVersion } = await import("@tauri-apps/api/app");
@@ -115,7 +125,7 @@ export async function installUpdate(update, onProgress) {
 }
 
 // v0.99.94: eigene Befehle der App (Backups auf der Festplatte, Speicherverbrauch) – nur Mac/Windows
-export const hasDisk = isTauri && !/iPhone|iPad|Android/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "");
+export const hasDisk = isDesktopApp;
 export async function native(cmd, args) {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke(cmd, args);

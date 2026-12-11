@@ -1,6 +1,6 @@
 [package]
 name = "findocu"
-version = "1.0.29"
+version = "1.1.0"
 description = "FinDocu – Finanzen & Dokumente"
 authors = ["Roli"]
 license = ""
@@ -25,8 +25,10 @@ tauri-plugin-http = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = { version = "2", features = ["watch"] }
+tauri-plugin-fs = "2"
 tauri-plugin-notification = "2"
+# v1.1.0: iPhone/iPad-Funktionen (Swift) – an Desktop leer
+tauri-plugin-findocu-ios = { path = "plugins/findocu-ios" }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
@@ -34,6 +36,8 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 fs2 = "0.4"
 tauri-plugin-window-state = "2"
+# Ordner überwachen (überwachter Ordner) nur am Desktop
+tauri-plugin-fs = { version = "2", features = ["watch"] }
 
 [profile.release]
 codegen-units = 1
