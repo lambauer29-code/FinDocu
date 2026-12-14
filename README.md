@@ -2,6 +2,9 @@
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.2.0 – Eigener Server auf der NAS (Etappe 2)
+FinDocu kann jetzt alle Daten und Dokumente auf dem eigenen Server (Ordner `nas-server/`, Synology Container Manager) ablegen: Einstellungen → Backup → „Eigener Server (NAS)“. Jede Änderung geht sofort auf die NAS, PDFs liegen dort lesbar unter `Dokumente/Jahr/Kategorie`. Ist die NAS nicht erreichbar, zeigt die App den letzten Stand und sperrt Änderungen (Banner „nur lesen“). Cloud-Sync bleibt als zusätzliches Backup. Ohne eingerichteten Server arbeitet die App wie bisher.
+
 ## v1.1.0 – Grundlage für die iPhone-/iPad-App
 FinDocu lässt sich jetzt als eigene App für iPhone und iPad bauen (eine App für beide). In der App: Drucken über AirPrint, Teilen/Sichern in „Dateien“ über das iOS-Teilen-Menü, Dokumentvorschau mit der iOS-Schnellansicht. Anleitung in APP-BAUEN.md. Web, Mac- und Windows-App unverändert.
 

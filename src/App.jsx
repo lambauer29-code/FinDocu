@@ -20,6 +20,7 @@ import { loadImage, detectCorners, warp, applyFilter, toJpeg, pagesToPdf, shrink
 import { parseReceiptQR, pastOrToday } from "./receipt.js";
 import { saveBlob, downloadCsv, downloadXlsx, tablePdf, zipBlob, vcardText, csvBlob, xlsxBlob, setPdfBrand } from "./exports.js";
 import { PROVIDERS, PROVIDER_LIST, syncCfg, setSyncCfg, syncOn, syncNow, oauthLogin, oauthConfig, setupKey, cloudState, disconnect, remoteDevices, defaultDeviceName, deviceId, kvGet, changePassword, readCloudContacts, contactsAvailable, logoutContacts } from "./sync.js";
+import * as NAS from "./nas.js";
 import { canUpdate, appVersion, checkUpdate, installUpdate, hasDisk, native, isTauri, isMacApp, isWinApp, isIOSApp, ios, tempFiles, saveFilesToFolder } from "./platform.js";
 /* v0.99.103: Rückfragen & Eingaben. Im Browser die gewohnten Fenster; in der Mac/Windows-App eigene Dialoge –
    dort ist das System-confirm() nicht blockierend (lieferte immer „ja“) und prompt() gar nicht verfügbar. */
@@ -638,19 +639,29 @@ async function idb(store, mode, fn) {
     t.onerror = () => rej(t.error);
   });
 }
+// v1.2.0: mit NAS-Server – Änderungen werden gemerkt und sofort hochgeladen; NAS weg → nur lesen
+const RO = () => NAS.nasReadOnly();
+const mark = () => { ACT.dirty = true; ACT.nasDirty = true; };
+const wr = (fn) => (...a) => RO() ? Promise.reject(NAS.readOnlyBlocked()) : (mark(), fn(...a));
 const db = {
   allLogos: async () => { const k = await idb("logos", "readonly", (s) => s.getAllKeys()); const v = await idb("logos", "readonly", (s) => s.getAll()); return Object.fromEntries((k || []).map((x, i) => [x, v[i]])); },
   putLogo: (k, v) => idb("logos", "readwrite", (s) => s.put(v, k)),
   delLogo: (k) => idb("logos", "readwrite", (s) => s.delete(k)),
   allDocs: () => idb("docs", "readonly", (s) => s.getAll()),
-  putDoc: (d) => (ACT.dirty = true, idb("docs", "readwrite", (s) => s.put(d))),
-  delDoc: (id) => (ACT.dirty = true, idb("docs", "readwrite", (s) => s.delete(id))),
-  getFile: (id) => idb("files", "readonly", (s) => s.get(id)),
-  putFile: (id, blob) => (ACT.dirty = true, idb("files", "readwrite", (s) => s.put(blob, id))),
-  delFile: (id) => (ACT.dirty = true, idb("files", "readwrite", (s) => s.delete(id))),
+  putDoc: wr((d) => idb("docs", "readwrite", (s) => s.put(d))),
+  delDoc: wr((id) => idb("docs", "readwrite", (s) => s.delete(id))),
+  getFileLocal: (id) => idb("files", "readonly", (s) => s.get(id)),
+  // Datei lokal zwischengespeichert? Sonst von der NAS holen und merken
+  getFile: async (id) => {
+    const b = await idb("files", "readonly", (s) => s.get(id));
+    if (b || !NAS.nasOn() || RO()) return b;
+    try { const r = await NAS.nasGetFile(id); if (r) await idb("files", "readwrite", (s) => s.put(r, id)); return r || undefined; } catch { return undefined; }
+  },
+  putFile: wr((id, blob) => idb("files", "readwrite", (s) => s.put(blob, id))),
+  delFile: wr((id) => idb("files", "readwrite", (s) => s.delete(id))),
   allTx: () => idb("tx", "readonly", (s) => s.getAll()),
-  putTxs: (list) => (ACT.dirty = true, idb("tx", "readwrite", (s) => { let r; for (const t of list) r = s.put(t); return r; })),
-  delTxs: (ids) => (ACT.dirty = true, idb("tx", "readwrite", (s) => { let r; for (const id of ids) r = s.delete(id); return r; }))
+  putTxs: wr((list) => idb("tx", "readwrite", (s) => { let r; for (const t of list) r = s.put(t); return r; })),
+  delTxs: wr((ids) => idb("tx", "readwrite", (s) => { let r; for (const id of ids) r = s.delete(id); return r; }))
 };
 export { db };
 
@@ -742,7 +753,9 @@ if (typeof window !== "undefined") for (const ev of ["pointerdown", "touchstart"
 const LS_QUIET = /^(win:|srch:|lastAuto|syncCfg|dev:|openSettingsSec|txOpenReq|accOpenReq|invOpenReq|ctOpenReq|stbSec|txHistOpen)/;
 const ls = {
   get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); if (!LS_QUIET.test(k)) ACT.dirty = true; } catch {} }
+  set: (k, v) => { try {
+    if (!LS_QUIET.test(k) && NAS.nasReadOnly() && !/^(dev:|nasCfg|syncCfg)/.test(k)) { NAS.readOnlyBlocked(); return; }
+    localStorage.setItem(k, JSON.stringify(v)); if (!LS_QUIET.test(k)) { ACT.dirty = true; ACT.nasDirty = true; } } catch {} }
 };
 
 if (typeof document !== "undefined" && ls.get("tabbarIcons", false)) document.documentElement.classList.add("tbicons");
@@ -751,7 +764,7 @@ const IS_TABLET = typeof navigator !== "undefined" && (/iPad/.test(navigator.use
 // v0.99.76: Schrift-/Button-Größen sind pro Gerät – im Backup separat (devSizes), beim Wiederherstellen wird gefragt
 const DEV_SIZE_KEYS = ["dev:fontSizes", "dev:fontSizesSty", "dev:uiScale"];
 const devLabel = () => { const u = navigator.userAgent || ""; return /iPad|Macintosh.*Mobile/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? "iPad" : /iPhone/.test(u) ? "iPhone" : /Android/.test(u) ? "Android" : /Macintosh|Mac OS/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "anderes Gerät"; };
-const BACKUP_SKIP = /^(dev:|appToken|appLock|rtPw|srch:|pending|openSettingsSec|win:|scanFilter|bkDisk)/;
+const BACKUP_SKIP = /^(dev:|appToken|appLock|rtPw|srch:|pending|openSettingsSec|win:|scanFilter|bkDisk|nasCfg)/;
 function blobToBase64(blob) {
   return new Promise((res, rej) => {
     const r = new FileReader();
@@ -2406,6 +2419,7 @@ function AppMain() {
   useEffect(() => { db.allTx().then(setTxs); }, []);
 
   const notify = (m) => { setToast(m); setTimeout(() => setToast(""), 3000); };
+  const nas = useNasAgent(notify);
   const active = useMemo(() => docs.filter((d) => !d.deletedAt), [docs]);
   const recurring = useMemo(() => detectRecurring(txs), [txs]);
   const confirmedSubs = useMemo(() => recurring.filter((r) => subs.confirmed.includes(r.key) &&
@@ -3211,6 +3225,8 @@ function AppMain() {
         {appUpd.pct != null ? <>⬇︎ Update wird installiert … {appUpd.pct}%</> : <>🎉 FinDocu {appUpd.update.version} ist da · <button className="link" onClick={appUpd.install}><b>Jetzt aktualisieren</b></button> <button className="link" aria-label="Später" onClick={appUpd.later}>✕</button></>}
       </div>}
       {syncPending > 0 && <button className="syncbanner" onClick={() => location.reload()}>☁️ Neue Daten von einem anderen Gerät · <b>Aktualisieren</b></button>}
+      {nas.on && nas.ro && <button className="syncbanner nasro" onClick={() => { if (nas.needsLogin) { ls.set("openSettingsSec", "backup"); setTab("settings"); } else NAS.nasCheck().then((ok) => ok ? location.reload() : notify("NAS weiterhin nicht erreichbar – ist Tailscale eingeschaltet?")); }}>🔒 {nas.needsLogin ? "Vom NAS abgemeldet" : "NAS nicht erreichbar"} – nur lesen · <b>{nas.needsLogin ? "Anmelden" : "Erneut versuchen"}</b></button>}
+      {nas.on && !nas.ro && nas.pending > 0 && <button className="syncbanner" onClick={() => location.reload()}>🗄️ Neue Daten auf der NAS · <b>Aktualisieren</b></button>}
     </div>
     </IconLibCtx.Provider>
   );
@@ -12693,6 +12709,37 @@ function useSyncAgent() {
   }, []);
   return pending;
 }
+/* ---------- v1.2.0: eigener Server auf der NAS – Hintergrund ---------- */
+function useNasAgent(notify) {
+  const [st, setSt] = useState(() => ({ on: NAS.nasOn(), ro: NAS.nasReadOnly(), pending: NAS.nasCfg().pending || 0, err: NAS.nasCfg().lastError || "", needsLogin: !!NAS.nasCfg().needsLogin }));
+  useEffect(() => {
+    const upd = () => { const c = NAS.nasCfg(); setSt({ on: NAS.nasOn(), ro: NAS.nasReadOnly(), pending: c.pending || 0, err: c.lastError || "", needsLogin: !!c.needsLogin }); };
+    const blocked = () => notify?.(NAS.nasCfg().needsLogin ? "Vom NAS abgemeldet – nur lesen. Bitte unter Einstellungen → Backup neu anmelden." : "NAS nicht erreichbar – nur lesen. Änderungen werden nicht gespeichert.");
+    addEventListener("findocu-nas", upd); addEventListener("findocu-nas-blocked", blocked);
+    let dead = false, busy = false, lastPush = 0;
+    const tick = async () => {
+      if (dead || busy || !NAS.nasOn()) return;
+      busy = true;
+      try {
+        if (NAS.nasReadOnly()) { if (Date.now() - (tick.lastCheck || 0) > 20000) { tick.lastCheck = Date.now(); if (await NAS.nasCheck()) { ACT.nasDirty = true; } } }
+        else if (ACT.nasDirty ? Date.now() - ACT.lastInput > 1200 : Date.now() - lastPush > 60e3) {
+          ACT.nasDirty = false; lastPush = Date.now();
+          await NAS.nasPush(db);
+        }
+      } catch (e) { if (!e.offline) { ACT.nasDirty = true; console.warn("NAS:", e.message); } }
+      finally { busy = false; upd(); }
+    };
+    const iv = setInterval(tick, 1500);
+    const vis = async () => {
+      if (document.hidden) { if (ACT.nasDirty && !NAS.nasReadOnly()) { ACT.nasDirty = false; NAS.nasPush(db).catch(() => { ACT.nasDirty = true; }); } return; }
+      await tick();
+      if ((NAS.nasCfg().pending || 0) > 0 && !ACT.nasDirty && !document.querySelector(".win, .modal, .sheet") && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) location.reload();
+    };
+    document.addEventListener("visibilitychange", vis);
+    return () => { dead = true; clearInterval(iv); document.removeEventListener("visibilitychange", vis); removeEventListener("findocu-nas", upd); removeEventListener("findocu-nas-blocked", blocked); };
+  }, []);
+  return st;
+}
 const PROV_ICON = { onedrive: "🟦", gdrive: "🟩", dropbox: "🔷", mega: "🟥", test: "🧪" };
 // Original-Logos der Anbieter: Dateien von den offiziellen Marken-Seiten in public/brand/ legen
 // (onedrive.svg|png, gdrive.svg|png, dropbox.svg|png, mega.svg|png). Fehlt eine Datei, erscheint ein neutrales Symbol.
@@ -12702,6 +12749,84 @@ function ProvIcon({ id, size = 26 }) {
   if (own[id]?.emoji) return <span className="syncpico" aria-hidden="true">{own[id].emoji}</span>;
   if (!ext) return <span className="syncpico" aria-hidden="true">{PROV_ICON[id]}</span>;
   return <img className="syncpico syncplogo" src={`/brand/${id}.${ext}`} width={size} height={size} alt="" aria-hidden="true" onError={() => setExt(ext === "svg" ? "png" : "")} />;
+}
+/* ---------- v1.2.0: Einstellungen „Eigener Server (NAS)“ ---------- */
+function NasSettings({ notify }) {
+  const [cfg, setCfg] = useState(NAS.nasCfg());
+  const [url, setUrl] = useState(cfg.url || ""), [pw, setPw] = useState(""), [pw2, setPw2] = useState(""), [name, setName] = useState(cfg.deviceName || defaultDeviceName());
+  const [probe, setProbe] = useState(null), [busy, setBusy] = useState(""), [err, setErr] = useState(""), [first, setFirst] = useState(null), [devs, setDevs] = useState(null), [srv, setSrv] = useState(null);
+  useEffect(() => { const f = () => setCfg(NAS.nasCfg()); addEventListener("findocu-nas", f); return () => removeEventListener("findocu-nas", f); }, []);
+  const on = !!(cfg.url && cfg.token);
+  const loadInfo = async () => { try { setSrv(await NAS.nasStatus()); setDevs(await NAS.nasDevices()); } catch (e) { setErr(e.message); } };
+  useEffect(() => { if (on && cfg.ready && !cfg.needsLogin) loadInfo(); }, [on, cfg.ready]);
+  const check = async () => {
+    setErr(""); setProbe(null); setBusy("Prüfe Adresse …");
+    try { const r = await NAS.nasProbe(url); if (r.app !== "FinDocu-NAS") throw new Error("Unter dieser Adresse läuft kein FinDocu-Server"); setProbe(r); }
+    catch (e) { setErr(e.message); } finally { setBusy(""); }
+  };
+  const connect = async () => {
+    setErr("");
+    if (probe?.setup && pw !== pw2) return setErr("Die beiden Passwörter stimmen nicht überein");
+    setBusy(probe?.setup ? "Lege Server-Passwort fest …" : "Melde an …");
+    try {
+      await NAS.nasConnect(url, pw, name, { setup: !!probe?.setup }); setPw(""); setPw2("");
+      const st = await NAS.nasStatus(); const local = (await db.allDocs()).length + (await db.allTx()).length;
+      if (!st.seq) setFirst(local ? "upload-only" : "empty"); else setFirst(local ? "choose" : "take");
+      if (!st.seq && !local) { await NAS.nasFirstSync(db, "take", setBusy); notify("Mit der NAS verbunden"); setFirst(null); }
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  };
+  const doFirst = async (how) => {
+    if (how === "take" && first === "choose" && !(await uiAsk("Den Stand der NAS übernehmen? Was nur auf diesem Gerät liegt, wird ersetzt. (Vorher wird ein Backup empfohlen.)"))) return;
+    setErr("");
+    try { await NAS.nasFirstSync(db, how, setBusy); setBusy("Fertig – lade neu …"); setTimeout(() => location.reload(), 600); }
+    catch (e) { setErr(e.message); setBusy(""); }
+  };
+  const disconnect = async () => { if (!(await uiAsk("Vom NAS abmelden? Die Daten bleiben auf der NAS und auf diesem Gerät (als letzter Stand)."))) return; await NAS.nasDisconnect(); setFirst(null); setDevs(null); setSrv(null); notify("Vom NAS abgemeldet"); };
+  const removeDev = async (d) => { if (!(await uiAsk(`„${d.name}“ vom NAS abmelden?`))) return; try { await NAS.nasRemoveDevice(d.id); loadInfo(); } catch (e) { setErr(e.message); } };
+  const exportNow = async () => { setBusy("Export läuft …"); try { const r = await NAS.nasRunExport(); notify("Export fertig: " + r.folder); loadInfo(); } catch (e) { setErr(e.message); } finally { setBusy(""); } };
+  const ro = on && NAS.nasReadOnly();
+  return (
+    <section className="bkcard nascard">
+      <h4>🗄️ Eigener Server (NAS)</h4>
+      {!on || first ? <>
+        {!on && <>
+          <p className="muted small">Alle Daten und Dokumente liegen auf deiner NAS. Die App lädt und speichert dort; ist die NAS nicht erreichbar, kannst du nur lesen. Anleitung zum Einrichten: <code>nas-server/ANLEITUNG.md</code>.</p>
+          <label>Adresse<input value={url} onChange={(e) => { setUrl(e.target.value); setProbe(null); }} placeholder="https://nas.tailxxxx.ts.net:8443" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} /></label>
+          {!probe && <div className="actions"><button className="btn primary" disabled={!url.trim() || !!busy} onClick={check}>Verbindung prüfen</button></div>}
+          {probe && <>
+            <p className="small">✓ FinDocu-Server {probe.version} gefunden{probe.setup ? " – noch nicht eingerichtet. Lege jetzt das Server-Passwort fest (mindestens 8 Zeichen)." : "."}</p>
+            <label>Gerätename<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <label>{probe.setup ? "Neues Server-Passwort" : "Server-Passwort"}<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={probe.setup ? "new-password" : "current-password"} /></label>
+            {probe.setup && <label>Passwort wiederholen<input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" /></label>}
+            <div className="actions"><button className="btn primary" disabled={(probe.setup ? pw.length < 8 : !pw) || !!busy} onClick={connect}>{probe.setup ? "Einrichten & verbinden" : "Anmelden"}</button><button className="btn" onClick={() => setProbe(null)}>Zurück</button></div>
+          </>}
+        </>}
+        {first === "upload-only" && <><p className="small">Die NAS ist noch leer. Deine Daten von diesem Gerät jetzt hochladen?</p>
+          <div className="actions"><button className="btn primary" disabled={!!busy} onClick={() => doFirst("upload")}>Daten auf die NAS hochladen</button></div></>}
+        {first === "choose" && <><p className="small">Auf der NAS liegen schon Daten, und auf diesem Gerät auch. Wie weiter?</p>
+          <div className="actions"><button className="btn primary" disabled={!!busy} onClick={() => doFirst("take")}>Stand der NAS übernehmen</button><button className="btn" disabled={!!busy} onClick={() => doFirst("upload")}>Beides zusammenführen</button></div>
+          <small className="muted block">Zusammenführen: Daten dieses Geräts werden zusätzlich hochgeladen; bei gleichen Einträgen gewinnt dieses Gerät.</small></>}
+        {first === "take" && <div className="actions"><button className="btn primary" disabled={!!busy} onClick={() => doFirst("take")}>Daten von der NAS laden</button></div>}
+      </> : <>
+        <p className="small">{ro ? <b className="neg">🔒 {cfg.needsLogin ? "Abgemeldet" : "Nicht erreichbar"} – nur lesen</b> : <b className="pos">● Verbunden</b>} · <span className="muted">{cfg.url}</span></p>
+        {cfg.lastSync && <small className="muted block">Zuletzt gespeichert: {new Date(cfg.lastSync).toLocaleString("de-AT")}{srv?.lastExport ? ` · Letzter Export: ${new Date(srv.lastExport).toLocaleString("de-AT")}` : ""}</small>}
+        {cfg.needsLogin && <>
+          <label>Server-Passwort<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></label>
+          <div className="actions"><button className="btn primary" disabled={!pw || !!busy} onClick={async () => { setBusy("Melde an …"); try { await NAS.nasConnect(cfg.url, pw, cfg.deviceName, {}); setPw(""); await NAS.nasFirstSync(db, "upload", setBusy); location.reload(); } catch (e) { setErr(e.message); setBusy(""); } }}>Neu anmelden</button></div>
+        </>}
+        {devs && <details className="nasdevs"><summary>Angemeldete Geräte ({devs.devices.length})</summary>
+          <ul className="plain">{devs.devices.map((d) => <li key={d.id}><span>{d.name}{d.id === devs.me ? " (dieses Gerät)" : ""}</span> <small className="muted">zuletzt {d.seen ? new Date(d.seen).toLocaleString("de-AT") : "–"}</small> {d.id !== devs.me && <button className="btn small" onClick={() => removeDev(d)}>Abmelden</button>}</li>)}</ul>
+        </details>}
+        <div className="actions">
+          {!ro && <button className="btn" disabled={!!busy} onClick={exportNow}>Export jetzt erstellen</button>}
+          {ro && !cfg.needsLogin && <button className="btn" onClick={() => NAS.nasCheck().then((ok) => ok ? location.reload() : notify("NAS weiterhin nicht erreichbar"))}>Erneut versuchen</button>}
+          <button className="btn danger" onClick={disconnect}>Abmelden</button>
+        </div>
+      </>}
+      {busy && <p className="small">⏳ {busy}</p>}
+      {(err || (on && cfg.lastError && !ro)) && <p className="small neg">⚠️ {err || cfg.lastError}</p>}
+    </section>
+  );
 }
 function SyncSettings({ notify }) {
   const [cfg, setCfg] = useState(syncCfg), [conf, setConf] = useState(null), [busy, setBusy] = useState(""), [err, setErr] = useState("");
@@ -13177,6 +13302,7 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
       <SetSec id="dups" title="Duplikaterkennung"><DupSettings docs={docs} saveDoc={saveDoc} notify={notify} /></SetSec>
       <SetSec id="retain" title="Aufbewahrungspflicht & Löschschutz"><RtSettings docs={docs} purgeMany={purgeMany} notify={notify} /></SetSec></>,
     "backup": <><SetSec id="backup" title="Datensicherung">
+        <NasSettings notify={notify} />
         <SyncSettings notify={notify} />
         <section className="bkcard">
           <h4>Verschlüsseltes Backup</h4>
@@ -19769,6 +19895,8 @@ label>.vehpick.block{margin-top:6px}
 .synchelp{margin-top:6px}
 .synchelpbody p{margin:6px 0}
 .synchelpbody code{font-size:12px;word-break:break-all}
+.syncbanner.nasro{background:#b45309}
+.nascard .nasdevs ul.plain li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0}
 .syncbanner{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 10px);z-index:500;border:0;border-radius:999px;padding:10px 18px;background:var(--acc);color:#fff;font:inherit;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.2);cursor:pointer;max-width:calc(100vw - 24px)}
 
 .syncplogo{object-fit:contain;display:block}

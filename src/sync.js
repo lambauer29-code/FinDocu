@@ -9,7 +9,7 @@
 
 import { isTauri, API_BASE, openExternal } from "./platform.js";
 
-const SKIP = /^(dev:|appToken|appLock|srch:|pending|openSettingsSec|win:|scanFilter|lastAutoBackup|lastAutoCheck|lastAutoHash|lastExtBackup|sync|oauth)/;
+export const SKIP = /^(dev:|appToken|appLock|srch:|pending|openSettingsSec|win:|scanFilter|lastAutoBackup|lastAutoCheck|lastAutoHash|lastExtBackup|sync|oauth|nasCfg)/;
 const ITER = 310000;
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -445,14 +445,14 @@ function lsCollections() {
   }
   return out;
 }
-async function snapshot(db) {
+export async function snapshot(db) {
   const s = lsCollections();
   const docs = await db.allDocs(), tx = await db.allTx();
   s.docs = {}; for (const d of docs) s.docs[d.id] = JSON.stringify(d);
   s.tx = {}; for (const t of tx) s.tx[t.id] = JSON.stringify(t);
   return s;
 }
-async function applyCollection(db, c, items) {
+export async function applyCollection(db, c, items) {
   if (c === "docs") return; // separat
   if (c === "tx") return;
   const k = c.slice(3);

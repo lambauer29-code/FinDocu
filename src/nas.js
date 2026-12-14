@@ -1,0 +1,209 @@
+/* ============================================================
+   FinDocu ↔ eigener Server auf der NAS (Etappe 2, v1.2.0)
+   - Der Server (nas-server/server.mjs) ist die maßgebliche Ablage.
+   - IndexedDB + localStorage bleiben als Zwischenspeicher: die App liest wie bisher lokal,
+     jede Änderung geht sofort an den Server.
+   - Server nicht erreichbar → nur lesen (Änderungen werden abgelehnt, Banner).
+   - Dateien (PDFs/Fotos) liegen auf der NAS und werden bei Bedarf geladen und lokal zwischengespeichert.
+   ============================================================ */
+import { SKIP, snapshot, applyCollection, kvGet, kvSet, defaultDeviceName } from "./sync.js";
+
+const KEY = "nasCfg";
+export const nasCfg = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null") || {}; } catch { return {}; } };
+export const setNasCfg = (p) => { const c = { ...nasCfg(), ...p }; localStorage.setItem(KEY, JSON.stringify(c)); dispatchEvent(new Event("findocu-nas")); return c; };
+export const nasOn = () => { const c = nasCfg(); return !!(c.url && c.token); };
+export const nasUrl = (u) => String(u || "").trim().replace(/\/+$/, "").replace(/\/nas\/v1$/, "");
+
+/* ---------- Verbindungszustand ---------- */
+let online = true, authLost = false;
+export const nasOnline = () => online && !authLost;
+export const nasReadOnly = () => nasOn() && !nasOnline();
+function setOnline(v, why = "") {
+  if (online === v && (v || nasCfg().lastError === why)) return;
+  online = v; setNasCfg(v ? { lastError: "" } : { lastError: why || "NAS nicht erreichbar" });
+  dispatchEvent(new Event("findocu-nas"));
+}
+// Meldung, wenn im Nur-lesen-Zustand etwas gespeichert werden sollte
+let lastWarn = 0;
+export function readOnlyBlocked() {
+  if (Date.now() - lastWarn > 4000) { lastWarn = Date.now(); dispatchEvent(new CustomEvent("findocu-nas-blocked")); }
+  return Object.assign(new Error(authLost ? "Vom NAS abgemeldet – bitte unter Einstellungen → Backup neu anmelden. Nur lesen." : "NAS nicht erreichbar – nur lesen. Änderungen werden nicht gespeichert."), { readOnly: true });
+}
+
+/* ---------- HTTP ---------- */
+async function call(method, path, { body, raw, headers = {}, timeout = 20000, url, token, blob } = {}) {
+  const c = nasCfg(), base = nasUrl(url || c.url), tok = token ?? c.token;
+  if (!base) throw new Error("Keine NAS-Adresse eingetragen");
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), timeout);
+  let r;
+  try {
+    r = await fetch(base + "/nas/v1" + path, {
+      method, signal: ac.signal, cache: "no-store",
+      headers: { ...(tok ? { authorization: "Bearer " + tok } : {}), ...(body !== undefined && !raw ? { "content-type": "application/json" } : {}), ...headers },
+      body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined)
+    });
+  } catch (e) {
+    clearTimeout(t); if (!url) setOnline(false, "NAS nicht erreichbar");
+    throw Object.assign(new Error(ac.signal.aborted ? "NAS antwortet nicht (Zeitüberschreitung)" : "NAS nicht erreichbar – Tailscale an? Adresse richtig?"), { offline: true });
+  }
+  clearTimeout(t);
+  if (r.status === 401 && tok && !url) { authLost = true; setNasCfg({ needsLogin: true }); dispatchEvent(new Event("findocu-nas")); }
+  if (!r.ok) { let m = ""; try { m = (await r.json()).error; } catch {} const e = new Error(m || `NAS-Fehler ${r.status}`); e.status = r.status; if (r.status >= 500 && !url) setOnline(false, e.message); throw e; }
+  if (!url) { if (!online) setOnline(true); }
+  return blob ? r : r.status === 204 ? null : r.json();
+}
+
+/* ---------- Anmelden / Einrichten ---------- */
+export async function nasProbe(url) { return call("GET", "/status", { url: nasUrl(url), token: "" , timeout: 10000 }); }
+export async function nasConnect(url, password, deviceName, { setup = false } = {}) {
+  const u = nasUrl(url);
+  if (!/^https:\/\//i.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(u)) throw new Error("Die Adresse muss mit https:// beginnen (Tailscale-HTTPS)");
+  const r = await call("POST", setup ? "/setup" : "/login", { url: u, token: "", body: { password, device: deviceName || defaultDeviceName() } });
+  authLost = false; online = true;
+  setNasCfg({ url: u, token: r.token, deviceId: r.id, deviceName: deviceName || defaultDeviceName(), seq: 0, needsLogin: false, lastError: "", ready: false });
+  await kvSet("nasBase", null);
+  return r;
+}
+export async function nasDisconnect() {
+  try { if (nasOn() && nasOnline()) await call("POST", "/logout", { timeout: 6000 }); } catch {}
+  const c = nasCfg(); localStorage.setItem(KEY, JSON.stringify({ url: c.url, deviceName: c.deviceName }));
+  await kvSet("nasBase", null); authLost = false; online = true;
+  dispatchEvent(new Event("findocu-nas"));
+}
+export const nasDevices = () => call("GET", "/devices");
+export const nasRemoveDevice = (id) => call("DELETE", "/devices/" + encodeURIComponent(id));
+export const nasStatus = () => call("GET", "/status", { timeout: 8000 });
+export const nasChangePassword = (old, password, logoutOthers) => call("POST", "/password", { body: { old, password, logoutOthers } });
+export const nasRunExport = () => call("POST", "/export", { timeout: 120000 });
+
+/* ---------- Dateien ---------- */
+const FILE_ID = /^[\w.-]+$/;
+export async function nasGetFile(id) {
+  if (!nasOn() || !FILE_ID.test(id)) return null;
+  try {
+    const r = await call("GET", "/files/" + id, { blob: true, timeout: 120000 });
+    const b = await r.blob(); return b.size ? b : null;
+  } catch (e) { if (e.status === 404) return null; throw e; }
+}
+async function putFile(id, blob, name) {
+  return call("PUT", "/files/" + id, { raw: blob, headers: { "content-type": blob.type || "application/octet-stream", "x-file-name": encodeURIComponent(name || id) }, timeout: 300000 });
+}
+
+/* ---------- Abgleich ----------
+   base = Stand, der zuletzt mit dem Server übereinstimmte ({ c: { i: v } }), files = hochgeladene Dateien { id: Größe } */
+const loadBase = async () => (await kvGet("nasBase")) || null;
+const saveBase = (b) => kvSet("nasBase", b);
+const dataKey = (c) => c === "docs" || c === "tx" || (c.startsWith("ls:") && !SKIP.test(c.slice(3)));
+
+// Server-Datensätze auf den lokalen Stand anwenden (L wird verändert)
+async function applyRemote(db, L, base, records, { replace = false } = {}) {
+  const touched = new Set();
+  if (replace) {
+    const R = {}; for (const r of records) if (!r.d) (R[r.c] ||= {})[r.i] = r.v;
+    for (const c of new Set([...Object.keys(L), ...Object.keys(R)])) {
+      if (!dataKey(c)) continue;
+      const a = L[c] || {}, b = R[c] || {};
+      if (Object.keys(a).length !== Object.keys(b).length || Object.keys(b).some((i) => a[i] !== b[i])) touched.add(c);
+      L[c] = { ...b };
+    }
+    for (const k of Object.keys(base.data)) delete base.data[k];
+    for (const [c, items] of Object.entries(R)) if (dataKey(c)) base.data[c] = { ...items };
+  } else {
+    for (const r of records) {
+      if (!dataKey(r.c)) continue;
+      const cur = (L[r.c] ||= {});
+      if (r.d) { if (cur[r.i] !== undefined) { delete cur[r.i]; touched.add(r.c); } if (base.data[r.c]) delete base.data[r.c][r.i]; }
+      else { if (cur[r.i] !== r.v) { cur[r.i] = r.v; touched.add(r.c); } (base.data[r.c] ||= {})[r.i] = r.v; }
+    }
+  }
+  for (const c of touched) {
+    if (c === "docs" || c === "tx") {
+      const cur = c === "docs" ? await db.allDocs() : await db.allTx(), want = L[c] || {};
+      const put = Object.entries(want).filter(([i, v]) => { const x = cur.find((y) => y.id === i); return !x || JSON.stringify(x) !== v; }).map(([, v]) => JSON.parse(v));
+      const del = cur.map((x) => x.id).filter((id) => want[id] === undefined);
+      if (c === "docs") { for (const d of put) await db.putDoc(d); for (const id of del) { await db.delDoc(id); await db.delFile(id).catch(() => {}); delete base.files[id]; } }
+      else { if (put.length) await db.putTxs(put); if (del.length) await db.delTxs(del); }
+    } else await applyCollection(db, c, L[c] || {});
+  }
+  return touched.size;
+}
+
+let running = null;
+const once = (fn) => (...a) => { if (running) return running; running = fn(...a).finally(() => { running = null; }); return running; };
+
+/* Ziehen: Änderungen vom Server übernehmen (nur beim Start bzw. vor einem Neuladen – sonst überschreibt die laufende App sie) */
+export const nasPull = once(async (db, { onStep = () => {}, replace = false } = {}) => {
+  const c = nasCfg(); let base = await loadBase();
+  const full = replace || !base || !c.seq;
+  onStep(full ? "Lade Daten von der NAS …" : "Prüfe Änderungen auf der NAS …");
+  const r = await call("GET", "/records" + (full ? "" : "?since=" + c.seq), { timeout: 60000 });
+  if (!base) base = { data: {}, files: {} };
+  const L = await snapshot(db);
+  const n = await applyRemote(db, L, base, r.records, { replace: full });
+  if (full) { const fl = await call("GET", "/files", { timeout: 60000 }); base.files = Object.fromEntries(fl.files.map((f) => [f.id, f.size])); }
+  await saveBase(base);
+  setNasCfg({ seq: r.seq, lastSync: new Date().toISOString(), pending: 0, ready: true });
+  return { applied: n };
+});
+
+/* Schieben: eigene Änderungen sofort an den Server. Fremde Änderungen werden nur gemeldet (pending). */
+export const nasPush = once(async (db, { onStep = () => {}, all = false } = {}) => {
+  if (!nasOn()) return { up: 0 };
+  const c = nasCfg(); const base = (await loadBase()) || { data: {}, files: {} };
+  const L = await snapshot(db), changes = [], changedDocs = new Set();
+  for (const [col, items] of Object.entries(L)) {
+    if (!dataKey(col)) continue; const b = base.data[col] || {};
+    for (const [i, v] of Object.entries(items)) if (all || b[i] !== v) { changes.push({ c: col, i, v }); if (col === "docs") changedDocs.add(i); }
+  }
+  const delDocs = [];
+  for (const [col, items] of Object.entries(base.data)) for (const i of Object.keys(items)) if (!L[col] || L[col][i] === undefined) { changes.push({ c: col, i, v: null }); if (col === "docs") delDocs.push(i); }
+  // 1) fremde Änderungen seit dem letzten Stand?
+  const remote = c.seq ? await call("GET", "/records?since=" + c.seq, { timeout: 30000 }) : { records: [], seq: 0 };
+  const foreign = remote.records.filter((r) => (r.d ? base.data[r.c]?.[r.i] !== undefined : base.data[r.c]?.[r.i] !== r.v)).length;
+  // 2) Dateien zuerst (damit der Server sie gleich richtig einsortieren kann, sobald das Dokument kommt)
+  let up = 0;
+  const docIds = Object.keys(L.docs || {});
+  for (const id of docIds) {
+    if (base.files[id] !== undefined && !changedDocs.has(id) && !all) continue;
+    const blob = await db.getFileLocal(id); if (!blob) { if (base.files[id] === undefined) base.files[id] = 0; continue; }
+    if (base.files[id] === blob.size && !all) continue;
+    let name = ""; try { name = JSON.parse(L.docs[id]).fileName || ""; } catch {}
+    onStep(`Lade Datei auf die NAS (${++up}) …`);
+    await putFile(id, blob, name); base.files[id] = blob.size; await saveBase(base);
+  }
+  // 3) Datensätze in Paketen
+  let seq = foreign ? c.seq : remote.seq || c.seq;
+  for (let k = 0; k < changes.length; k += 500) {
+    const part = changes.slice(k, k + 500);
+    onStep(changes.length > 500 ? `Speichere auf der NAS (${Math.min(k + 500, changes.length)}/${changes.length}) …` : "Speichere auf der NAS …");
+    const r = await call("POST", "/records", { body: { changes: part }, timeout: 60000 });
+    for (const ch of part) { if (ch.v == null) { if (base.data[ch.c]) delete base.data[ch.c][ch.i]; } else (base.data[ch.c] ||= {})[ch.i] = ch.v; }
+    if (!foreign) seq = r.seq;
+    await saveBase(base);
+  }
+  for (const id of delDocs) { await call("DELETE", "/files/" + id).catch(() => {}); delete base.files[id]; }
+  await saveBase(base);
+  setNasCfg({ seq, lastSync: new Date().toISOString(), pending: foreign });
+  return { up, sent: changes.length, pending: foreign };
+});
+
+/* Erstes Verbinden: entweder Stand der NAS übernehmen oder eigene Daten hochladen (+ danach alles von der NAS holen) */
+export async function nasFirstSync(db, how, onStep = () => {}) {
+  if (how === "upload") { setNasCfg({ seq: 0 }); await kvSet("nasBase", { data: {}, files: {} }); await nasPush(db, { onStep, all: true }); }
+  const r = await nasPull(db, { onStep, replace: true });
+  return r;
+}
+
+/* Vor dem App-Start: Änderungen holen (mit Zeitlimit – sonst startet die App im Nur-lesen-Zustand) */
+export async function nasStartup(db, onStep) {
+  if (!nasOn()) return null;
+  try {
+    return await Promise.race([nasPull(db, { onStep }), new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("NAS antwortet nicht"), { offline: true })), 15000))]);
+  } catch (e) { if (e.offline) setOnline(false, e.message); else setNasCfg({ lastError: e.message }); return { error: e.message }; }
+}
+
+/* Im Nur-lesen-Zustand regelmäßig prüfen, ob die NAS wieder da ist */
+export async function nasCheck() {
+  if (!nasOn()) return false;
+  try { await call("GET", "/status", { timeout: 8000 }); if (authLost) return false; setOnline(true); return true; } catch { return false; }
+}

@@ -5,6 +5,7 @@ import "@fontsource-variable/outfit/index.css";
 import App, { db } from "./App.jsx";
 import { startupSync, syncOn, completeOAuth, handleDeepLink, isContactsAuth } from "./sync.js";
 import { isTauri, installPlatform, onDeepLink } from "./platform.js";
+import { nasOn, nasStartup } from "./nas.js";
 
 const root = createRoot(document.getElementById("root"));
 const Splash = ({ text }) => (
@@ -27,6 +28,11 @@ async function boot() {
   if (syncOn()) {
     root.render(<Splash text="Synchronisiere …" />);
     await startupSync(db, (t) => root.render(<Splash text={t} />));
+  }
+  // v1.2.0: eigener Server auf der NAS – neuesten Stand holen (NAS weg → App startet im Nur-lesen-Zustand)
+  if (nasOn()) {
+    root.render(<Splash text="Verbinde mit der NAS …" />);
+    await nasStartup(db, (t) => root.render(<Splash text={t} />));
   }
   root.render(<App />);
 }
