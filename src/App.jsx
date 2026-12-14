@@ -7167,7 +7167,7 @@ async function pushCalendar(key, items, token, name) {
 
 function CalSyncSheet({ sync, setSync, items, token, onClose, notify, calName, what = "Fristen" }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState("");
-  const host = location.host;
+  const host = NAS.apiHost();
   const url = sync.key ? `webcal://${host}/api/cal?k=${sync.key}` : "";
   async function enable() {
     setBusy(true); setErr("");
@@ -12725,6 +12725,8 @@ function useNasAgent(notify) {
         else if (ACT.nasDirty ? Date.now() - ACT.lastInput > 1200 : Date.now() - lastPush > 60e3) {
           ACT.nasDirty = false; lastPush = Date.now();
           await NAS.nasPush(db);
+          // Eingangsordner auf der NAS – nur, wenn gerade nichts offen ist (Import öffnet ggf. Fenster)
+          if (!ACT.nasDirty && Date.now() - (tick.lastInbox || 0) > 45000 && !document.hidden && !document.querySelector(".win, .modal, .sheet")) { tick.lastInbox = Date.now(); await NAS.nasInboxRun(FW.importer, notify); }
         }
       } catch (e) { if (!e.offline) { ACT.nasDirty = true; console.warn("NAS:", e.message); } }
       finally { busy = false; upd(); }
@@ -13359,6 +13361,7 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
     "fbicons": <><SetSec id="fbicons" title="Fahrtenbuch – Symbole"><FbIconSettings /></SetSec></>,
     "verbindung": <><SetSec id="verbindung" title="Verbindung">
         <AppUpdateCard />
+        {NAS.nasApiOn() && <p className="small">🗄️ KI-Auswertung, Kurse und Kalender-Abo laufen über deine NAS ({NAS.nasCfg().url}). Der Claude-Schlüssel liegt dort in der docker-compose.yml. Der App-Token wird dafür nicht gebraucht.</p>}
         <label>App-Token (wie APP_TOKEN in Vercel)
           <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="geheimes Passwort" />
         </label>
@@ -13371,7 +13374,10 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
         }}>🔌 Verbindung prüfen</button>
         {health && (
           <div className="healthbox">
-            {health.error ? <p className="red">✕ {health.error}</p> : <>
+            {health.error ? <p className="red">✕ {health.error}</p> : health.nas ? <>
+              <p className={health.claudeKey ? "ok" : "red"}>{health.claudeKey ? "✓ NAS-Server " + health.version + " – Claude-Schlüssel ist hinterlegt (" + health.model + ")" : "✕ ANTHROPIC_API_KEY fehlt auf der NAS – in docker-compose.yml eintragen und Container neu starten"}</p>
+              <p className={health.tokenOk ? "ok" : "red"}>{health.tokenOk ? "✓ Gerät ist an der NAS angemeldet" : "✕ Nicht angemeldet – unter Backup → Eigener Server (NAS) anmelden"}</p>
+            </> : <>
               <p className={health.key ? "ok" : "red"}>{health.key ? "✓ Claude-API-Key ist in Vercel hinterlegt" : "✕ ANTHROPIC_API_KEY fehlt in Vercel"}</p>
               <p className={health.tokenOk ? "ok" : "red"}>{!health.tokenRequired ? "⚠︎ Kein APP_TOKEN gesetzt – jeder mit der URL könnte deinen Key nutzen" : health.tokenOk ? "✓ App-Token stimmt" : "✕ App-Token stimmt nicht mit APP_TOKEN in Vercel überein"}</p>
               {(!health.key || (health.tokenRequired && !health.tokenOk)) && <p className="muted small">Vercel → Projekt → Settings → Environment Variables eintragen, danach unter Deployments → ⋯ → Redeploy (neue Variablen gelten erst nach einem neuen Deployment).</p>}

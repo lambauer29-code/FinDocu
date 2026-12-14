@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "nas-server/**"
+      - "api/**"
       - ".github/workflows/nas-check.yml"
   workflow_dispatch:
 
@@ -14,17 +15,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Paket bauen (Server + api + web)
+        run: node nas-server/paket.mjs /tmp/paket
       - name: Image bauen (wie auf der Synology)
-        working-directory: nas-server
+        working-directory: /tmp/paket
         run: docker build -t findocu-nas:test .
       - name: Container starten
         run: |
           mkdir -p /tmp/ablage
-          docker run -d --name findocu -p 127.0.0.1:8770:8770 -v /tmp/ablage:/findocu findocu-nas:test
+          docker run -d --name findocu -p 127.0.0.1:8770:8770 -v /tmp/ablage:/findocu -e FD_WEB=/app/web findocu-nas:test
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8770/nas/v1/status && break; sleep 1; done
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
       - name: Selbsttest gegen den Container
         working-directory: nas-server
         run: sudo chmod -R a+rX /tmp/ablage; node test.mjs http://127.0.0.1:8770 /tmp/ablage

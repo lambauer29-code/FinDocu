@@ -207,3 +207,51 @@ export async function nasCheck() {
   if (!nasOn()) return false;
   try { await call("GET", "/status", { timeout: 8000 }); if (authLost) return false; setOnline(true); return true; } catch { return false; }
 }
+
+/* ---------- KI-Funktionen (/api/…) über die NAS statt Vercel ----------
+   Sobald die NAS verbunden ist, gehen alle /api/-Aufrufe (KI-Auswertung, Kurse, Kalender-Abo …) an den NAS-Server.
+   Der Claude-Schlüssel liegt dann nur noch dort. Fällt die NAS aus, bleibt die KI aus (nur lesen). */
+export const nasApiOn = () => nasOn() && nasCfg().api !== false;
+export function installNasApi() {
+  if (typeof window === "undefined" || window.__fdNasApi) return;
+  window.__fdNasApi = true;
+  const orig = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input?.url || "";
+    if (url.startsWith("/api/") && nasApiOn()) {
+      const c = nasCfg(), h = new Headers(init?.headers || (typeof input !== "string" ? input.headers : undefined));
+      h.set("authorization", "Bearer " + c.token); h.delete("x-app-token");
+      return orig(nasUrl(c.url) + url, { ...init, headers: h, cache: "no-store" }).then((r) => { if (r.status === 401) { authLost = true; setNasCfg({ needsLogin: true }); } return r; });
+    }
+    return orig(input, init);
+  };
+}
+// Adresse für Kalender-Abos (webcal) – über die NAS, wenn verbunden
+export const apiHost = () => (nasApiOn() ? nasUrl(nasCfg().url).replace(/^https?:\/\//, "") : location.host);
+
+/* ---------- Eingangsordner: Dateien aus <NAS>/Eingang abholen und wie beim Hineinziehen importieren ---------- */
+let inboxBusy = false;
+export async function nasInboxRun(importer, notify) {
+  if (inboxBusy || !nasOn() || !nasOnline() || typeof importer !== "function") return 0;
+  inboxBusy = true;
+  try {
+    const { files } = await call("GET", "/inbox", { timeout: 15000 });
+    if (!files.length) return 0;
+    const { taken } = await call("POST", "/inbox/take", { body: { names: files.map((f) => f.name) } });
+    if (!taken.length) return 0;
+    const list = [], failed = [];
+    for (const name of taken) {
+      try {
+        const r = await call("GET", "/inbox/file?name=" + encodeURIComponent(name), { blob: true, timeout: 120000 });
+        const b = await r.blob(); list.push(new File([b], name, { type: r.headers.get("content-type") || b.type || "application/octet-stream" }));
+      } catch (e) { failed.push([name, e.message]); }
+    }
+    for (const [name, why] of failed) await call("POST", "/inbox/done", { body: { name, ok: false, why } }).catch(() => {});
+    if (list.length) {
+      notify?.(`📥 ${list.length} Datei${list.length === 1 ? "" : "en"} aus dem NAS-Eingang`);
+      try { await importer(list); for (const f of list) await call("POST", "/inbox/done", { body: { name: f.name, ok: true } }).catch(() => {}); }
+      catch (e) { for (const f of list) await call("POST", "/inbox/done", { body: { name: f.name, ok: false, why: e.message } }).catch(() => {}); throw e; }
+    }
+    return list.length;
+  } finally { inboxBusy = false; }
+}

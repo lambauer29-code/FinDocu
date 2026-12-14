@@ -1,7 +1,7 @@
 {
   "name": "findocu",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,9 @@
     "app:build:mac": "tauri build --target universal-apple-darwin",
     "ios:init": "tauri ios init",
     "ios:dev": "tauri ios dev",
-    "ios:build": "tauri ios build"
+    "ios:build": "tauri ios build",
+    "nas:paket": "node nas-server/paket.mjs",
+    "nas:test": "node nas-server/test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/outfit": "^5.3.0",

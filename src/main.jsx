@@ -5,7 +5,7 @@ import "@fontsource-variable/outfit/index.css";
 import App, { db } from "./App.jsx";
 import { startupSync, syncOn, completeOAuth, handleDeepLink, isContactsAuth } from "./sync.js";
 import { isTauri, installPlatform, onDeepLink } from "./platform.js";
-import { nasOn, nasStartup } from "./nas.js";
+import { nasOn, nasStartup, installNasApi } from "./nas.js";
 
 const root = createRoot(document.getElementById("root"));
 const Splash = ({ text }) => (
@@ -16,6 +16,7 @@ const Splash = ({ text }) => (
 
 async function boot() {
   await installPlatform(); // native App: /api/… an Vercel weiterleiten
+  installNasApi();         // v1.3.0: … bzw. an die NAS, wenn verbunden (läuft vor der Vercel-Umleitung)
   onDeepLink(handleDeepLink);
   // Rückkehr von der Anmeldung (OneDrive / Google / Dropbox) per Umleitung
   const ret = localStorage.getItem("oauthReturn");

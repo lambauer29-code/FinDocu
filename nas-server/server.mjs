@@ -20,13 +20,18 @@ const ROOT = path.resolve(env.FD_ABLAGE || "/findocu");
 const PORT = +(env.FD_PORT || 8770);
 const HOST = env.FD_HOST || "0.0.0.0";
 const WEB = env.FD_WEB || "/app/web";
+const API_DIR = env.FD_API || "/app/api";
+// Die Vercel-Funktionen prüfen x-app-token gegen APP_TOKEN. Ohne eigenen Wert gilt ein Zufallswert → nur angemeldete Geräte kommen durch.
+if (!env.APP_TOKEN) env.APP_TOKEN = env.FD_APP_TOKEN || crypto.randomBytes(24).toString("hex");
+const API_MAX = +(env.FD_API_MAX_MB || 60) * 1024 * 1024;
 const ORIGINS = (env.FD_ORIGINS || "https://fido-five.vercel.app,tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173,http://localhost:4173").split(",").map((s) => s.trim()).filter(Boolean);
 const MAX_FILE = +(env.FD_MAX_MB || 200) * 1024 * 1024;
 const EXPORT_HOUR = +(env.FD_EXPORT_HOUR ?? 3);
 const KEEP_DAYS = +(env.FD_KEEP_DAYS || 30);
 
-const DIR = { sys: path.join(ROOT, "_System"), docs: path.join(ROOT, "Dokumente"), exp: path.join(ROOT, "Export"), bak: path.join(ROOT, "_System", "Sicherung") };
+const DIR = { sys: path.join(ROOT, "_System"), docs: path.join(ROOT, "Dokumente"), exp: path.join(ROOT, "Export"), bak: path.join(ROOT, "_System", "Sicherung"), cal: path.join(ROOT, "_System", "Kalender"), inbox: path.join(ROOT, "Eingang"), inboxWork: path.join(ROOT, "Eingang", ".wird-importiert"), inboxErr: path.join(ROOT, "Eingang", "Fehler") };
 for (const d of Object.values(DIR)) fs.mkdirSync(d, { recursive: true });
+fs.mkdirSync(path.join(ROOT, "Eingang"), { recursive: true });
 
 /* ---------- Datenbank ---------- */
 export const db = new DatabaseSync(path.join(DIR.sys, "findocu.db"));
@@ -133,7 +138,7 @@ function cors(req, res) {
   const o = req.headers.origin;
   if (o && (ORIGINS.includes("*") || ORIGINS.includes(o))) {
     res.setHeader("Access-Control-Allow-Origin", o); res.setHeader("Vary", "Origin");
-    res.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-file-name");
+    res.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-file-name, x-app-token");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     res.setHeader("Access-Control-Expose-Headers", "x-file-name, x-seq");
     res.setHeader("Access-Control-Max-Age", "600");
@@ -141,12 +146,12 @@ function cors(req, res) {
 }
 const send = (res, code, obj) => { res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(obj)); };
 const fail = (res, code, msg) => send(res, code, { error: msg });
-async function body(req, limit = 20 * 1024 * 1024) {
+async function body_(req, limit = 20 * 1024 * 1024) {
   const chunks = []; let n = 0;
   for await (const c of req) { n += c.length; if (n > limit) throw Object.assign(new Error("Zu groß"), { code: 413 }); chunks.push(c); }
   return Buffer.concat(chunks);
 }
-const json = async (req) => { const b = await body(req); try { return b.length ? JSON.parse(b.toString("utf8")) : {}; } catch { throw Object.assign(new Error("Ungültige Daten"), { code: 400 }); } };
+const json = async (req) => { const b = await body_(req); try { return b.length ? JSON.parse(b.toString("utf8")) : {}; } catch { throw Object.assign(new Error("Ungültige Daten"), { code: 400 }); } };
 const ipOf = (req) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
 function auth(req) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || ""); if (!m) return null;
@@ -220,7 +225,7 @@ route("GET", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) => 
 route("PUT", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) => {
   const id = m[1], mime = String(req.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
   const name = decodeURIComponent(String(req.headers["x-file-name"] || ""));
-  const buf = await body(req, MAX_FILE);
+  const buf = await body_(req, MAX_FILE);
   const old = db.prepare("SELECT * FROM files WHERE id=?").get(id);
   const rel = freeRel(relPathFor(docOf(id), mime, name || old?.rel), id);
   const abs = path.join(DIR.docs, rel), tmp = abs + ".tmp-" + process.pid;
@@ -238,6 +243,111 @@ route("DELETE", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) 
 });
 route("GET", /^\/nas\/v1\/files$/, true, (req, res) => send(res, 200, { files: db.prepare("SELECT id,rel,mime,size,sha,u FROM files ORDER BY rel").all() }));
 route("POST", /^\/nas\/v1\/export$/, true, async (req, res) => send(res, 200, await runExport()));
+
+
+
+/* ---------- Eingangsordner (Etappe 3b) ----------
+   Dateien in <Ablage>/Eingang holt die laufende App ab (wie bei der Ordnerüberwachung): sie fragt /inbox, nimmt Dateien
+   mit /inbox/take (→ Eingang/.wird-importiert), lädt sie, legt das Dokument wie beim Hineinziehen an und meldet /inbox/done.
+   Bleibt eine Datei länger als 30 Minuten in .wird-importiert (App abgestürzt), kommt sie zurück nach Eingang. */
+const INBOX_RE = /\.(pdf|jpe?g|png|heic|heif|webp|xml|vcf|csv|txt)$/i;
+const inboxName = (n) => typeof n === "string" && n && !n.includes("/") && !n.includes("\\") && !n.startsWith(".") && n.length < 200;
+async function inboxList() {
+  await fsp.mkdir(DIR.inboxWork, { recursive: true });
+  const out = [];
+  for (const e of await fsp.readdir(DIR.inbox, { withFileTypes: true })) {
+    if (!e.isFile() || e.name.startsWith(".") || !INBOX_RE.test(e.name)) continue;
+    const st = await fsp.stat(path.join(DIR.inbox, e.name));
+    if (Date.now() - st.mtimeMs < 5000) continue; // wird vielleicht gerade noch kopiert
+    out.push({ name: e.name, size: st.size, at: st.mtime.toISOString() });
+  }
+  return out;
+}
+async function inboxRecover() {
+  try { for (const e of await fsp.readdir(DIR.inboxWork, { withFileTypes: true })) { if (!e.isFile()) continue; const p = path.join(DIR.inboxWork, e.name); const st = await fsp.stat(p); if (Date.now() - st.mtimeMs > 30 * 60e3) { await fsp.rename(p, path.join(DIR.inbox, e.name)).catch(() => {}); log("Eingang: zurückgelegt", e.name); } } } catch {}
+}
+route("GET", /^\/nas\/v1\/inbox$/, true, async (req, res) => { await inboxRecover(); send(res, 200, { files: await inboxList() }); });
+route("POST", /^\/nas\/v1\/inbox\/take$/, true, async (req, res, dev) => {
+  const { names } = await json(req); const taken = [];
+  for (const n of Array.isArray(names) ? names : []) {
+    if (!inboxName(n)) continue;
+    try { await fsp.rename(path.join(DIR.inbox, n), path.join(DIR.inboxWork, n)); const now = new Date(); await fsp.utimes(path.join(DIR.inboxWork, n), now, now); taken.push(n); } catch {}
+  }
+  send(res, 200, { taken });
+});
+route("GET", /^\/nas\/v1\/inbox\/file$/, true, async (req, res) => {
+  const n = new URL(req.url, "http://x").searchParams.get("name"); if (!inboxName(n)) return fail(res, 400, "Name fehlt");
+  const p = path.join(DIR.inboxWork, n); let st; try { st = await fsp.stat(p); } catch { return fail(res, 404, "Datei nicht (mehr) da"); }
+  res.writeHead(200, { "content-type": MIME_IN[path.extname(n).toLowerCase()] || "application/octet-stream", "content-length": st.size, "x-file-name": encodeURIComponent(n) });
+  fs.createReadStream(p).pipe(res);
+});
+route("POST", /^\/nas\/v1\/inbox\/done$/, true, async (req, res) => {
+  const { name, ok, why } = await json(req); if (!inboxName(name)) return fail(res, 400, "Name fehlt");
+  const p = path.join(DIR.inboxWork, name);
+  if (ok) { await fsp.rm(p, { force: true }); }
+  else { await fsp.mkdir(DIR.inboxErr, { recursive: true }); await fsp.rename(p, path.join(DIR.inboxErr, name)).catch(() => {}); if (why) await fsp.writeFile(path.join(DIR.inboxErr, name + ".fehler.txt"), `${new Date().toLocaleString("de-AT")}: ${why}\n`).catch(() => {}); }
+  send(res, 200, { ok: true });
+});
+const MIME_IN = { ".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".heic": "image/heic", ".heif": "image/heif", ".webp": "image/webp", ".xml": "application/xml", ".vcf": "text/vcard", ".csv": "text/csv", ".txt": "text/plain" };
+
+/* ---------- /api/… : dieselben Funktionen wie auf Vercel (Ordner api/), hier auf der NAS ----------
+   Zugang: angemeldetes Gerät (Bearer-Token) oder x-app-token = FD_APP_TOKEN. Claude-Schlüssel: ANTHROPIC_API_KEY. */
+const API_CACHE = new Map();
+async function loadApi(name) {
+  if (!/^[a-z]+$/.test(name) || name.startsWith("_")) return null;
+  if (API_CACHE.has(name)) return API_CACHE.get(name);
+  const file = path.join(API_DIR, name + ".js");
+  let mod = null;
+  if (fs.existsSync(file)) { try { mod = (await import("file://" + file)).default; } catch (e) { log("API laden fehlgeschlagen", name, e.message); } }
+  API_CACHE.set(name, mod); return mod;
+}
+// Kalender-Abo: statt Vercel Blob eine Datei pro Schlüssel unter _System/Kalender
+async function calHandler(req, res) {
+  const key = String(req.query.k || req.body?.k || "");
+  if (!/^[a-z0-9]{24,64}$/i.test(key)) return res.status(400).send("Ungültiger Schlüssel");
+  const file = path.join(DIR.cal, key + ".ics");
+  if (req.method === "GET" || req.method === "HEAD") {
+    if (!fs.existsSync(file)) return res.status(404).send("Kalender nicht gefunden");
+    res.setHeader("content-type", "text/calendar; charset=utf-8"); res.setHeader("content-disposition", 'inline; filename="findocu-fristen.ics"'); res.setHeader("cache-control", "no-cache, max-age=0");
+    return res.status(200).send(await fsp.readFile(file, "utf8"));
+  }
+  if (!req.authed) return res.status(401).json({ error: "Nicht angemeldet" });
+  if (req.method === "POST") {
+    const ics = String(req.body?.ics || "");
+    if (!ics.startsWith("BEGIN:VCALENDAR") || ics.length > 3_000_000) return res.status(400).json({ error: "Ungültiger Kalender" });
+    await fsp.mkdir(DIR.cal, { recursive: true }); await fsp.writeFile(file, ics); return res.status(200).json({ ok: true, at: new Date().toISOString() });
+  }
+  if (req.method === "DELETE") { await fsp.rm(file, { force: true }); return res.status(200).json({ ok: true }); }
+  return res.status(405).json({ error: "Methode nicht erlaubt" });
+}
+async function serveApi(req, res, name) {
+  const u = new URL(req.url, "http://x");
+  const dev = auth(req), appTok = env.APP_TOKEN;
+  const authed = !!dev || (!!appTok && req.headers["x-app-token"] === appTok);
+  // Die Vercel-Funktionen prüfen x-app-token gegen APP_TOKEN – ein angemeldetes Gerät bekommt ihn hier eingesetzt
+  const headers = { ...req.headers }; if (dev && appTok) headers["x-app-token"] = appTok;
+  let body = undefined;
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    const raw = await body_(req, API_MAX); const ct = String(req.headers["content-type"] || "");
+    body = /json/.test(ct) ? (raw.length ? JSON.parse(raw.toString("utf8")) : {}) : raw.toString("utf8");
+  }
+  const vreq = { method: req.method, headers, query: Object.fromEntries(u.searchParams), body, authed, url: req.url };
+  let code = 200; const hdr = {};
+  const vres = {
+    setHeader: (k, v) => { hdr[k.toLowerCase()] = v; return vres; },
+    status: (c) => { code = c; return vres; },
+    json: (o) => { res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...hdr }); res.end(JSON.stringify(o)); },
+    send: (t) => { res.writeHead(code, { "content-type": "text/plain; charset=utf-8", ...hdr }); res.end(t == null ? "" : typeof t === "string" || Buffer.isBuffer(t) ? t : JSON.stringify(t)); },
+    end: (t) => { res.writeHead(code, hdr); res.end(t); }
+  };
+  if (name === "cal") return calHandler(vreq, vres);
+  if (name === "health") return vres.status(200).json({ ok: true, nas: true, version: VERSION, key: !!env.ANTHROPIC_API_KEY, claudeKey: !!env.ANTHROPIC_API_KEY, tokenRequired: true, model: env.CLAUDE_MODEL || "claude-sonnet-5-5", tokenOk: authed, calendar: true });
+  if (!authed) return vres.status(401).json({ error: "Nicht angemeldet" });
+  const h = await loadApi(name);
+  if (!h) return vres.status(404).json({ error: `Funktion /api/${name} ist auf der NAS nicht vorhanden` });
+  if (!env.ANTHROPIC_API_KEY && !["fx", "nearby", "oauth"].includes(name)) return vres.status(500).json({ error: "ANTHROPIC_API_KEY fehlt – in docker-compose.yml eintragen und Container neu starten" });
+  return h(vreq, vres);
+}
 
 /* ---------- statische Web-App (optional, falls nach /app/web kopiert) ---------- */
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".wasm": "application/wasm", ".mjs": "text/javascript" };
@@ -263,6 +373,7 @@ export const server = http.createServer(async (req, res) => {
       return await r.fn(req, res, dev, m);
     }
     if (p.startsWith("/nas/")) return fail(res, 404, "Unbekannt");
+    { const m = /^\/api\/([a-z]+)$/.exec(p); if (m) return await serveApi(req, res, m[1]); }
     if (req.method === "GET" && (await serveWeb(req, res))) return;
     fail(res, 404, "Nicht gefunden");
   } catch (e) {

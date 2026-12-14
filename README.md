@@ -2,6 +2,9 @@
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.3.0 – KI auf der NAS, Eingangsordner (Etappe 3)
+Ist die NAS verbunden, laufen KI-Auswertung, Wechselkurse und Kalender-Abo über den NAS-Server (Claude-Schlüssel in `docker-compose.yml`), Vercel ist dafür nicht mehr nötig. Neuer Eingangsordner `FinDocu/Eingang` auf der NAS: Dateien, die du dort ablegst (Finder, File Station, Scanner), holt die laufende App ab und sortiert sie wie beim Hineinziehen ein; Fehlschläge landen in `Eingang/Fehler`. `npm run nas:paket` baut den Ordner für die Synology.
+
 ## v1.2.0 – Eigener Server auf der NAS (Etappe 2)
 FinDocu kann jetzt alle Daten und Dokumente auf dem eigenen Server (Ordner `nas-server/`, Synology Container Manager) ablegen: Einstellungen → Backup → „Eigener Server (NAS)“. Jede Änderung geht sofort auf die NAS, PDFs liegen dort lesbar unter `Dokumente/Jahr/Kategorie`. Ist die NAS nicht erreichbar, zeigt die App den letzten Stand und sperrt Änderungen (Banner „nur lesen“). Cloud-Sync bleibt als zusätzliches Backup. Ohne eingerichteten Server arbeitet die App wie bisher.
 

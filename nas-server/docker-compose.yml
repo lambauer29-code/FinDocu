@@ -14,10 +14,19 @@ services:
       - FD_EXPORT_HOUR=3
       # wie viele Tage Exporte und Datenbank-Sicherungen aufgehoben werden
       - FD_KEEP_DAYS=30
+      # KI-Auswertung (Claude) läuft auf der NAS – Schlüssel von console.anthropic.com
+      - ANTHROPIC_API_KEY=sk-ant-…hier-eintragen…
+      - CLAUDE_MODEL=claude-sonnet-5-5
+      # optional: eigener App-Token wie auf Vercel (sonst reicht die Geräte-Anmeldung)
+      # - FD_APP_TOKEN=
+      # optional, nur für Cloud-Anmeldung (OneDrive/Google/Dropbox) über die NAS:
+      # - MS_CLIENT_ID= / MS_CLIENT_SECRET= / GOOGLE_CLIENT_ID= / GOOGLE_CLIENT_SECRET= / DROPBOX_APP_KEY=
     volumes:
       # verschlüsselter freigegebener Ordner „FinDocu“ – Datenbank, Dokumente, Exporte
       - /volume1/FinDocu:/findocu
       # Programm direkt aus dem Ordner: Update = Datei ersetzen + Container neu starten
       - ./server.mjs:/app/server.mjs:ro
+      # KI-Funktionen (Ordner api/ aus dem Repo)
+      - ./api:/app/api:ro
       # optional: Web-Oberfläche (Inhalt von dist/) – dann ist FinDocu direkt unter der NAS-Adresse erreichbar
       - ./web:/app/web:ro
