@@ -2,6 +2,9 @@ const e=`# FinDocu – Finanzen und Dokumente (PWA)
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.4.0 – Reiner Client, Face ID, Schnellaktionen am iPhone
+Mit NAS: Dateien (PDFs, Fotos) bleiben nur bis zum Hochladen am Gerät, danach kommen sie beim Öffnen von der NAS und werden nicht mehr lokal gespeichert – der Speicher am iPhone/iPad/Mac bleibt frei. Beim Verbinden mit der NAS wird die App-Sperre mit dem Server-Passwort eingeschaltet; unter Einstellungen → Datenschutz lässt sich Face ID / Touch ID / Windows Hello dazuschalten (iPhone-App nativ, sonst über das Gerät im Browser). iPhone/iPad-App: nativer Dokumentscanner (Kanten erkennen, entzerren, mehrere Seiten) und Schnellaktionen am App-Symbol: „Bon scannen“ (öffnet Ausgabe erfassen mit Scan), „Ausgabe erfassen“, „Dokument scannen“.
+
 ## v1.3.0 – KI auf der NAS, Eingangsordner (Etappe 3)
 Ist die NAS verbunden, laufen KI-Auswertung, Wechselkurse und Kalender-Abo über den NAS-Server (Claude-Schlüssel in \`docker-compose.yml\`), Vercel ist dafür nicht mehr nötig. Neuer Eingangsordner \`FinDocu/Eingang\` auf der NAS: Dateien, die du dort ablegst (Finder, File Station, Scanner), holt die laufende App ab und sortiert sie wie beim Hineinziehen ein; Fehlschläge landen in \`Eingang/Fehler\`. \`npm run nas:paket\` baut den Ordner für die Synology.
 

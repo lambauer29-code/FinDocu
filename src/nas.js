@@ -77,6 +77,14 @@ export const nasChangePassword = (old, password, logoutOthers) => call("POST", "
 export const nasRunExport = () => call("POST", "/export", { timeout: 120000 });
 
 /* ---------- Dateien ---------- */
+// kleiner Zwischenspeicher im Arbeitsspeicher (zuletzt geöffnete Dateien), max. ca. 80 MB
+const MEM = new Map(); let memBytes = 0; const MEM_MAX = 80 * 1024 * 1024;
+export function memFile(id, blob) {
+  if (blob === undefined) { const b = MEM.get(id); if (b) { MEM.delete(id); MEM.set(id, b); } return b || null; }
+  const old = MEM.get(id); if (old) { memBytes -= old.size; MEM.delete(id); }
+  if (blob) { MEM.set(id, blob); memBytes += blob.size; for (const [k, v] of MEM) { if (memBytes <= MEM_MAX || k === id) break; MEM.delete(k); memBytes -= v.size; } }
+  return blob;
+}
 const FILE_ID = /^[\w.-]+$/;
 export async function nasGetFile(id) {
   if (!nasOn() || !FILE_ID.test(id)) return null;
@@ -170,7 +178,10 @@ export const nasPush = once(async (db, { onStep = () => {}, all = false } = {}) 
     let name = ""; try { name = JSON.parse(L.docs[id]).fileName || ""; } catch {}
     onStep(`Lade Datei auf die NAS (${++up}) …`);
     await putFile(id, blob, name); base.files[id] = blob.size; await saveBase(base);
+    memFile(id, blob); await db.delFileLocal(id).catch(() => {});   // reiner Client: lokal nur bis zum Hochladen
   }
+  // Aufräumen: Dateien, die schon auf der NAS sind, aber noch lokal liegen (z. B. nach dem Umstieg)
+  if (!all) for (const id of await db.allFileIds().catch(() => [])) if (base.files[id] > 0 && !changedDocs.has(id) && L.docs?.[id]) await db.delFileLocal(id).catch(() => {});
   // 3) Datensätze in Paketen
   let seq = foreign ? c.seq : remote.seq || c.seq;
   for (let k = 0; k < changes.length; k += 500) {

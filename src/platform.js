@@ -160,3 +160,20 @@ export async function saveFilesToFolder(files) {
   native("reveal_file", { path: await join(dir, (files[0].name || "Datei").replace(/[\\/:*?"<>|]/g, "_")) }).catch(() => {});
   return files.length;
 }
+
+/* ---------- v1.4.0: iPhone/iPad – Schnellaktionen am App-Symbol, Face ID, Dokumentscanner ---------- */
+// cb(type) mit type = "scan" | "expense" | "doc"; auch die beim kalten Start angekommene Aktion
+export async function onShortcut(cb) {
+  if (!isIOSApp) return;
+  try {
+    const { addPluginListener } = await import("@tauri-apps/api/core");
+    await addPluginListener("findocu-ios", "shortcut", (e) => e?.type && cb(e.type));
+    const p = await ios("get_pending_shortcut"); if (p?.type) cb(p.type);
+  } catch (e) { console.warn("Schnellaktionen:", e); }
+}
+// nativer Dokumentscanner (VisionKit): liefert JPEG-Dateien, eine pro Seite – [] wenn abgebrochen
+export async function nativeScan({ quality = 0.8 } = {}) {
+  const r = await ios("scan_document", { quality });
+  return (r?.pages || []).map((b64, i) => { const s = atob(b64), u = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) u[k] = s.charCodeAt(k); return new File([u], `Scan_${i + 1}.jpg`, { type: "image/jpeg" }); });
+}
+export const hasNativeScan = isIOSApp;

@@ -295,6 +295,42 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the authenticate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-authenticate",
+          "markdownDescription": "Enables the authenticate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the authenticate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-authenticate",
+          "markdownDescription": "Denies the authenticate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the biometric_available command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-biometric-available",
+          "markdownDescription": "Enables the biometric_available command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the biometric_available command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-biometric-available",
+          "markdownDescription": "Denies the biometric_available command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_pending_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-pending-shortcut",
+          "markdownDescription": "Enables the get_pending_shortcut command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_pending_shortcut command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-pending-shortcut",
+          "markdownDescription": "Denies the get_pending_shortcut command without any pre-configured scope."
+        },
+        {
           "description": "Enables the preview_file command without any pre-configured scope.",
           "type": "string",
           "const": "allow-preview-file",
@@ -319,6 +355,42 @@
           "markdownDescription": "Denies the print_pdf command without any pre-configured scope."
         },
         {
+          "description": "Enables the register_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-register-listener",
+          "markdownDescription": "Enables the register_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the register_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-register-listener",
+          "markdownDescription": "Denies the register_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-remove-listener",
+          "markdownDescription": "Enables the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-remove-listener",
+          "markdownDescription": "Denies the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the scan_document command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan-document",
+          "markdownDescription": "Enables the scan_document command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan_document command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan-document",
+          "markdownDescription": "Denies the scan_document command without any pre-configured scope."
+        },
+        {
           "description": "Enables the share_files command without any pre-configured scope.",
           "type": "string",
           "const": "allow-share-files",
@@ -331,10 +403,10 @@
           "markdownDescription": "Denies the share_files command without any pre-configured scope."
         },
         {
-          "description": "Alle FinDocu-Funktionen für iPhone und iPad\n#### This default permission set includes:\n\n- `allow-print-pdf`\n- `allow-share-files`\n- `allow-preview-file`",
+          "description": "Alle FinDocu-Funktionen für iPhone und iPad\n#### This default permission set includes:\n\n- `allow-print-pdf`\n- `allow-share-files`\n- `allow-preview-file`\n- `allow-authenticate`\n- `allow-biometric-available`\n- `allow-scan-document`\n- `allow-get-pending-shortcut`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Alle FinDocu-Funktionen für iPhone und iPad\n#### This default permission set includes:\n\n- `allow-print-pdf`\n- `allow-share-files`\n- `allow-preview-file`"
+          "markdownDescription": "Alle FinDocu-Funktionen für iPhone und iPad\n#### This default permission set includes:\n\n- `allow-print-pdf`\n- `allow-share-files`\n- `allow-preview-file`\n- `allow-authenticate`\n- `allow-biometric-available`\n- `allow-scan-document`\n- `allow-get-pending-shortcut`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

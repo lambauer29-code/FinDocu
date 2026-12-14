@@ -10,5 +10,36 @@
   <string>FinDocu speichert exportierte Bilder in deiner Mediathek.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
   <string>FinDocu nutzt den Standort für Fahrtenbuch und Geschäfte in der Nähe.</string>
+  <key>NSFaceIDUsageDescription</key>
+  <string>FinDocu entsperrt die App mit Face ID.</string>
+  <key>UIApplicationShortcutItems</key>
+  <array>
+    <dict>
+      <key>UIApplicationShortcutItemType</key>
+      <string>at.findocu.app.scan</string>
+      <key>UIApplicationShortcutItemTitle</key>
+      <string>Bon scannen</string>
+      <key>UIApplicationShortcutItemSubtitle</key>
+      <string>Ausgabe mit Beleg erfassen</string>
+      <key>UIApplicationShortcutItemIconType</key>
+      <string>UIApplicationShortcutIconTypeCapturePhoto</string>
+    </dict>
+    <dict>
+      <key>UIApplicationShortcutItemType</key>
+      <string>at.findocu.app.expense</string>
+      <key>UIApplicationShortcutItemTitle</key>
+      <string>Ausgabe erfassen</string>
+      <key>UIApplicationShortcutItemIconType</key>
+      <string>UIApplicationShortcutIconTypeCompose</string>
+    </dict>
+    <dict>
+      <key>UIApplicationShortcutItemType</key>
+      <string>at.findocu.app.doc</string>
+      <key>UIApplicationShortcutItemTitle</key>
+      <string>Dokument scannen</string>
+      <key>UIApplicationShortcutItemIconType</key>
+      <string>UIApplicationShortcutIconTypeAdd</string>
+    </dict>
+  </array>
 </dict>
 </plist>

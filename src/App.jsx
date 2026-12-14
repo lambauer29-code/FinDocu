@@ -21,6 +21,8 @@ import { parseReceiptQR, pastOrToday } from "./receipt.js";
 import { saveBlob, downloadCsv, downloadXlsx, tablePdf, zipBlob, vcardText, csvBlob, xlsxBlob, setPdfBrand } from "./exports.js";
 import { PROVIDERS, PROVIDER_LIST, syncCfg, setSyncCfg, syncOn, syncNow, oauthLogin, oauthConfig, setupKey, cloudState, disconnect, remoteDevices, defaultDeviceName, deviceId, kvGet, changePassword, readCloudContacts, contactsAvailable, logoutContacts } from "./sync.js";
 import * as NAS from "./nas.js";
+import { bioEnabled, bioKind, bioAvailable, bioSetup, bioUnlock, bioDisable } from "./lock.js";
+import { onShortcut, nativeScan, hasNativeScan } from "./platform.js";
 import { canUpdate, appVersion, checkUpdate, installUpdate, hasDisk, native, isTauri, isMacApp, isWinApp, isIOSApp, ios, tempFiles, saveFilesToFolder } from "./platform.js";
 /* v0.99.103: Rückfragen & Eingaben. Im Browser die gewohnten Fenster; in der Mac/Windows-App eigene Dialoge –
    dort ist das System-confirm() nicht blockierend (lieferte immer „ja“) und prompt() gar nicht verfügbar. */
@@ -651,14 +653,19 @@ const db = {
   putDoc: wr((d) => idb("docs", "readwrite", (s) => s.put(d))),
   delDoc: wr((id) => idb("docs", "readwrite", (s) => s.delete(id))),
   getFileLocal: (id) => idb("files", "readonly", (s) => s.get(id)),
-  // Datei lokal zwischengespeichert? Sonst von der NAS holen und merken
+  delFileLocal: (id) => idb("files", "readwrite", (s) => s.delete(id)),
+  allFileIds: () => idb("files", "readonly", (s) => s.getAllKeys()),
+  // v1.4.0 (NAS = reiner Client): lokal liegt eine Datei nur, bis sie hochgeladen ist (Postausgang).
+  // Danach kommt sie beim Öffnen von der NAS und bleibt nur kurz im Arbeitsspeicher.
   getFile: async (id) => {
     const b = await idb("files", "readonly", (s) => s.get(id));
-    if (b || !NAS.nasOn() || RO()) return b;
-    try { const r = await NAS.nasGetFile(id); if (r) await idb("files", "readwrite", (s) => s.put(r, id)); return r || undefined; } catch { return undefined; }
+    if (b || !NAS.nasOn()) return b;
+    const m = NAS.memFile(id); if (m) return m;
+    if (RO()) return undefined;
+    try { const r = await NAS.nasGetFile(id); if (r) NAS.memFile(id, r); return r || undefined; } catch { return undefined; }
   },
-  putFile: wr((id, blob) => idb("files", "readwrite", (s) => s.put(blob, id))),
-  delFile: wr((id) => idb("files", "readwrite", (s) => s.delete(id))),
+  putFile: wr((id, blob) => { NAS.memFile(id, blob); return idb("files", "readwrite", (s) => s.put(blob, id)); }),
+  delFile: wr((id) => { NAS.memFile(id, null); return idb("files", "readwrite", (s) => s.delete(id)); }),
   allTx: () => idb("tx", "readonly", (s) => s.getAll()),
   putTxs: wr((list) => idb("tx", "readwrite", (s) => { let r; for (const t of list) r = s.put(t); return r; })),
   delTxs: wr((ids) => idb("tx", "readwrite", (s) => { let r; for (const id of ids) r = s.delete(id); return r; }))
@@ -764,7 +771,7 @@ const IS_TABLET = typeof navigator !== "undefined" && (/iPad/.test(navigator.use
 // v0.99.76: Schrift-/Button-Größen sind pro Gerät – im Backup separat (devSizes), beim Wiederherstellen wird gefragt
 const DEV_SIZE_KEYS = ["dev:fontSizes", "dev:fontSizesSty", "dev:uiScale"];
 const devLabel = () => { const u = navigator.userAgent || ""; return /iPad|Macintosh.*Mobile/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? "iPad" : /iPhone/.test(u) ? "iPhone" : /Android/.test(u) ? "Android" : /Macintosh|Mac OS/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "anderes Gerät"; };
-const BACKUP_SKIP = /^(dev:|appToken|appLock|rtPw|srch:|pending|openSettingsSec|win:|scanFilter|bkDisk|nasCfg)/;
+const BACKUP_SKIP = /^(dev:|appToken|appLock|rtPw|srch:|pending|openSettingsSec|win:|scanFilter|bkDisk|nasCfg|bioCred)/;
 function blobToBase64(blob) {
   return new Promise((res, rej) => {
     const r = new FileReader();
@@ -2243,21 +2250,27 @@ async function lockCheck(pw) {
 const lockActive = () => !!ls.get("appLock", null);
 function LockScreen({ onUnlock }) {
   const [pw, setPw] = useState(""), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const bio = bioEnabled();
+  const done = () => { try { sessionStorage.setItem("findocuUnlocked", "1"); } catch {} onUnlock(); };
   const go = async (e) => {
     e?.preventDefault(); if (!pw || busy) return; setBusy(true);
-    if (await lockCheck(pw)) { try { sessionStorage.setItem("findocuUnlocked", "1"); } catch {} onUnlock(); }
+    if (await lockCheck(pw)) done();
     else { setErr("Falsches Passwort"); setPw(""); }
     setBusy(false);
   };
+  // v1.4.0: Face ID / Touch ID / Windows Hello – beim Öffnen gleich anbieten, Passwort bleibt als Ausweg
+  const viaBio = async () => { if (busy) return; setBusy(true); setErr(""); try { await bioUnlock(); done(); } catch (e) { if (!/abgebrochen|cancel|NotAllowed|AbortError/i.test(e.message || e.name || "")) setErr(e.message); } setBusy(false); };
+  useEffect(() => { if (bio && !document.hidden) { const t = setTimeout(viaBio, 250); return () => clearTimeout(t); } }, []);
   return (
     <div className="lockscreen">
       <form className="lockbox" onSubmit={go}>
         <img src="/icon.svg" alt="" className="lockicon" />
         <h1>FinDocu</h1>
         <p className="muted">Finanzen &amp; Dokumente · gesperrt</p>
-        <input type="password" autoFocus autoComplete="current-password" placeholder="Passwort" value={pw} onChange={(e) => { setPw(e.target.value); setErr(""); }} className={err ? "shake" : ""} />
+        {bio && <button type="button" className="btn primary big" disabled={busy} onClick={viaBio}>{busy ? "…" : `Mit ${bioKind()} entsperren`}</button>}
+        <input type="password" autoFocus={!bio} autoComplete="current-password" placeholder="Passwort" value={pw} onChange={(e) => { setPw(e.target.value); setErr(""); }} className={err ? "shake" : ""} />
         {err && <small className="red block">{err}</small>}
-        <button className="btn primary big" disabled={!pw || busy}>{busy ? "Prüfe …" : "Entsperren"}</button>
+        <button className={"btn big" + (bio ? "" : " primary")} disabled={!pw || busy}>{busy ? "Prüfe …" : "Entsperren"}</button>
       </form>
     </div>
   );
@@ -2633,7 +2646,28 @@ function AppMain() {
   // Scannen: Kamera direkt im Klick öffnen (iOS verlangt eine direkte Benutzeraktion), danach Zuschneiden im Scanner
   const camGlobal = useRef(null);
   const [scanFile, setScanFile] = useState(null);
-  const startScan = () => { const el = camGlobal.current; if (!el) return setScanOpen(true); el.value = ""; el.click(); };
+  // v1.4.0: iPhone/iPad-App → nativer Dokumentscanner (Kanten, Entzerren, mehrere Seiten); sonst Kamera-Eingabe bzw. eigener Scanner
+  const startScan = () => {
+    if (hasNativeScan) {
+      (async () => {
+        try {
+          const pages = await nativeScan(); if (!pages.length) { pendingLink.current = null; scanCb.current = null; return; }
+          const stamp = new Date().toLocaleString("sv-SE").replace(" ", "_").replace(/:/g, "-").slice(0, 16);
+          const file = pages.length === 1 ? new File([pages[0]], `Scan_${stamp}.jpg`, { type: "image/jpeg" }) : new File([await pagesToPdf(pages)], `Scan_${stamp}.pdf`, { type: "application/pdf" });
+          if (scanCb.current) { const cb = scanCb.current; scanCb.current = null; cb(file, {}); return; }
+          const l = pendingLink.current; pendingLink.current = null; onFiles([file], { scanned: true, ...(l ? { linkTx: l } : {}) });
+        } catch (e) { notify("Scannen nicht möglich: " + e.message); }
+      })();
+      return;
+    }
+    const el = camGlobal.current; if (!el) return setScanOpen(true); el.value = ""; el.click();
+  };
+  // Schnellaktionen am App-Symbol (iPhone/iPad): Bon scannen → Ausgabe mit Scan, Ausgabe erfassen, Dokument scannen
+  useEffect(() => { onShortcut((t) => {
+    if (t === "scan") { setTab("cash"); setTimeout(() => setManualTx({ dir: "out", scan: true }), 150); }
+    else if (t === "expense") { setTab("cash"); setTimeout(() => setManualTx({ dir: "out" }), 150); }
+    else if (t === "doc") { setTab("docs"); setTimeout(startScan, 150); }
+  }); }, []);
   const scanFor = (cb) => { scanCb.current = cb; startScan(); };
   async function saveCash(t, att) {
     const tx = await addManualTx(t);
@@ -12579,6 +12613,23 @@ function DesignSettings({ design, setDesign, theme }) {
   );
 }
 
+// v1.4.0: Face ID / Touch ID / Windows Hello zusätzlich zum Passwort (pro Gerät)
+function BioSettings({ notify }) {
+  const [on, setOn] = useState(bioEnabled()), [avail, setAvail] = useState(null), [busy, setBusy] = useState(false);
+  useEffect(() => { bioAvailable().then(setAvail); }, []);
+  const toggle = async (want) => {
+    setBusy(true);
+    try { if (want) { const r = await bioSetup(); setOn(true); notify(`${r.kind} eingeschaltet`); } else { bioDisable(); setOn(false); notify("Nur noch Passwort"); } }
+    catch (e) { notify("Nicht eingerichtet: " + (e.message || e.name)); }
+    setBusy(false);
+  };
+  return (
+    <label className="switchrow">
+      <span><b>{avail?.kind || bioKind()} zum Entsperren</b><small className="muted block">{avail && !avail.ok ? avail.why : "Beim Öffnen fragt das Gerät nach Gesicht bzw. Finger. Das Passwort funktioniert weiterhin."}</small></span>
+      <input type="checkbox" className="switch" checked={on} disabled={busy || (avail && !avail.ok && !on)} onChange={(e) => toggle(e.target.checked)} />
+    </label>
+  );
+}
 function AppLockSettings({ notify }) {
   const [on, setOn] = useState(lockActive());
   const [mode, setMode] = useState(""); // "set" | "change" | "off"
@@ -12610,6 +12661,7 @@ function AppLockSettings({ notify }) {
       <button className="btn" onClick={() => { try { sessionStorage.removeItem("findocuUnlocked"); } catch {} window.dispatchEvent(new Event("findocu-lock")); }}>🔒 Jetzt sperren</button>
       <button className="btn" onClick={() => { reset(); setMode("change"); }}>Passwort ändern</button>
     </div>}
+    {on && !mode && <BioSettings notify={notify} />}
     <p className="muted small">Hinweis: Die Sperre schützt vor neugierigen Blicken auf diesem Gerät. Gespeichert wird nur ein Prüfwert (PBKDF2-SHA-256), nicht das Passwort. Passwort vergessen? {isMacApp ? <>Dann FinDocu beenden, im Finder den Ordner „Library/WebKit/at.findocu.app“ in deinem Benutzerordner löschen und ein Backup zurückspielen.</> : isWinApp ? <>Dann FinDocu beenden, den Ordner „%LOCALAPPDATA%\at.findocu.app“ löschen und ein Backup zurückspielen.</> : <>Dann die Website-Daten im Browser löschen und ein Backup zurückspielen.</>}</p>
   </>);
 }
@@ -12771,7 +12823,10 @@ function NasSettings({ notify }) {
     if (probe?.setup && pw !== pw2) return setErr("Die beiden Passwörter stimmen nicht überein");
     setBusy(probe?.setup ? "Lege Server-Passwort fest …" : "Melde an …");
     try {
-      await NAS.nasConnect(url, pw, name, { setup: !!probe?.setup }); setPw(""); setPw2("");
+      await NAS.nasConnect(url, pw, name, { setup: !!probe?.setup });
+      // v1.4.0: mit der NAS verbunden → App-Sperre mit demselben Passwort (Face ID lässt sich unter Datenschutz dazuschalten)
+      if (!lockActive()) { ls.set("appLock", await lockHash(pw)); try { sessionStorage.setItem("findocuUnlocked", "1"); } catch {} }
+      setPw(""); setPw2("");
       const st = await NAS.nasStatus(); const local = (await db.allDocs()).length + (await db.allTx()).length;
       if (!st.seq) setFirst(local ? "upload-only" : "empty"); else setFirst(local ? "choose" : "take");
       if (!st.seq && !local) { await NAS.nasFirstSync(db, "take", setBusy); notify("Mit der NAS verbunden"); setFirst(null); }
@@ -12792,7 +12847,7 @@ function NasSettings({ notify }) {
       <h4>🗄️ Eigener Server (NAS)</h4>
       {!on || first ? <>
         {!on && <>
-          <p className="muted small">Alle Daten und Dokumente liegen auf deiner NAS. Die App lädt und speichert dort; ist die NAS nicht erreichbar, kannst du nur lesen. Anleitung zum Einrichten: <code>nas-server/ANLEITUNG.md</code>.</p>
+          <p className="muted small">Alle Daten und Dokumente liegen auf deiner NAS – die App ist nur noch das Fenster dazu: Dateien werden beim Öffnen von der NAS geholt und nicht am Gerät behalten. Ist die NAS nicht erreichbar, kannst du nur lesen. Beim Verbinden wird die App-Sperre mit dem Server-Passwort eingeschaltet (Face ID unter Datenschutz). Anleitung: <code>nas-server/ANLEITUNG.md</code>.</p>
           <label>Adresse<input value={url} onChange={(e) => { setUrl(e.target.value); setProbe(null); }} placeholder="https://nas.tailxxxx.ts.net:8443" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} /></label>
           {!probe && <div className="actions"><button className="btn primary" disabled={!url.trim() || !!busy} onClick={check}>Verbindung prüfen</button></div>}
           {probe && <>

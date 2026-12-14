@@ -2,4 +2,4 @@
 
 [default]
 description = "Alle FinDocu-Funktionen für iPhone und iPad"
-permissions = ["allow-print-pdf", "allow-share-files", "allow-preview-file"]
+permissions = ["allow-print-pdf", "allow-share-files", "allow-preview-file", "allow-authenticate", "allow-biometric-available", "allow-scan-document", "allow-get-pending-shortcut", "allow-register-listener", "allow-remove-listener"]

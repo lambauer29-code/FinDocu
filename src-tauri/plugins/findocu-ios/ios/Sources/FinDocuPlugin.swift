@@ -1,6 +1,10 @@
 // FinDocu – iPhone/iPad-Funktionen
 // Etappe 1: Drucken (AirPrint), Teilen / „In Dateien sichern“, Vorschau (Quick Look)
+// Etappe 3: Face ID / Touch ID, Dokumentscanner (VisionKit), Schnellaktionen am App-Symbol
+import LocalAuthentication
+import ObjectiveC
 import QuickLook
+import VisionKit
 import SwiftRs
 import Tauri
 import UIKit
@@ -21,8 +25,116 @@ struct PathArgs: Decodable {
   let path: String
 }
 
-class FinDocuPlugin: Plugin, QLPreviewControllerDataSource {
+struct AuthArgs: Decodable {
+  var reason: String?
+}
+
+struct ScanArgs: Decodable {
+  var maxPages: Int?
+  var quality: Double?
+}
+
+struct ShortcutEvent: Encodable {
+  let type: String
+}
+
+// Schnellaktion, die vor dem Start der Oberfläche ankam (kalter Start über das App-Symbol)
+var pendingShortcut: String? = nil
+weak var activePlugin: FinDocuPlugin? = nil
+
+class FinDocuPlugin: Plugin, QLPreviewControllerDataSource, VNDocumentCameraViewControllerDelegate {
   var previewItems: [URL] = []
+  var scanInvoke: Invoke? = nil
+  var scanQuality: CGFloat = 0.8
+
+  // ---------- Schnellaktionen (3D-Touch / langes Drücken am App-Symbol) ----------
+  // Tauris App-Delegate kennt performActionFor nicht – die Methode wird zur Laufzeit ergänzt.
+  override func load(webview: WKWebView) {
+    activePlugin = self
+    guard let delegate = UIApplication.shared.delegate else { return }
+    let cls: AnyClass = type(of: delegate)
+    let sel = #selector(UIApplicationDelegate.application(_:performActionFor:completionHandler:))
+    if class_getInstanceMethod(cls, sel) != nil { return }
+    let block: @convention(block) (AnyObject, UIApplication, UIApplicationShortcutItem, @escaping (Bool) -> Void) -> Void = { _, _, item, completion in
+      FinDocuPlugin.handleShortcut(item.type)
+      completion(true)
+    }
+    let imp = imp_implementationWithBlock(unsafeBitCast(block, to: AnyObject.self))
+    class_addMethod(cls, sel, imp, "v@:@@@?")
+  }
+
+  static func handleShortcut(_ type: String) {
+    let short = type.replacingOccurrences(of: "at.findocu.app.", with: "")
+    pendingShortcut = short
+    if let p = activePlugin { try? p.trigger("shortcut", data: ShortcutEvent(type: short)) }
+  }
+
+  // Die Oberfläche holt sich beim Start eine noch nicht verarbeitete Schnellaktion ab
+  @objc public func getPendingShortcut(_ invoke: Invoke) {
+    let t = pendingShortcut
+    pendingShortcut = nil
+    invoke.resolve(["type": t as Any])
+  }
+
+  // ---------- Face ID / Touch ID ----------
+  @objc public func biometricAvailable(_ invoke: Invoke) {
+    let ctx = LAContext()
+    var err: NSError?
+    let ok = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err)
+    let kind: String
+    if #available(iOS 11.0, *) {
+      switch ctx.biometryType { case .faceID: kind = "Face ID"; case .touchID: kind = "Touch ID"; default: kind = "" }
+    } else { kind = "" }
+    invoke.resolve(["available": ok, "type": kind])
+  }
+
+  @objc public func authenticate(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(AuthArgs.self)
+    let ctx = LAContext()
+    ctx.localizedCancelTitle = "Passwort eingeben"
+    var err: NSError?
+    guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) else {
+      invoke.reject(err?.localizedDescription ?? "Face ID / Touch ID nicht verfügbar")
+      return
+    }
+    ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: args.reason ?? "FinDocu entsperren") { ok, e in
+      DispatchQueue.main.async {
+        if ok { invoke.resolve(["ok": true]) } else { invoke.reject(e?.localizedDescription ?? "Nicht erkannt") }
+      }
+    }
+  }
+
+  // ---------- Dokumentscanner (VisionKit): Kanten, Entzerren, mehrere Seiten – liefert JPEG-Seiten als Base64 ----------
+  @objc public func scanDocument(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ScanArgs.self)
+    scanQuality = CGFloat(args.quality ?? 0.8)
+    DispatchQueue.main.async {
+      guard VNDocumentCameraViewController.isSupported, let vc = self.manager.viewController else {
+        invoke.reject("Dokumentscanner auf diesem Gerät nicht verfügbar")
+        return
+      }
+      self.scanInvoke = invoke
+      let cam = VNDocumentCameraViewController()
+      cam.delegate = self
+      vc.present(cam, animated: true, completion: nil)
+    }
+  }
+
+  func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+    var pages: [String] = []
+    for i in 0..<scan.pageCount {
+      if let d = scan.imageOfPage(at: i).jpegData(compressionQuality: scanQuality) { pages.append(d.base64EncodedString()) }
+    }
+    controller.dismiss(animated: true) { self.scanInvoke?.resolve(["pages": pages]); self.scanInvoke = nil }
+  }
+
+  func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+    controller.dismiss(animated: true) { self.scanInvoke?.resolve(["pages": [String]()]); self.scanInvoke = nil }
+  }
+
+  func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+    controller.dismiss(animated: true) { self.scanInvoke?.reject(error.localizedDescription); self.scanInvoke = nil }
+  }
 
   // Punkt, an dem Menüs am iPad andocken (Klickposition oder Bildschirmmitte)
   private func anchor(_ view: UIView, _ x: Double?, _ y: Double?) -> CGRect {
