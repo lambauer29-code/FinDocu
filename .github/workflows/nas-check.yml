@@ -1,0 +1,36 @@
+# Baut den FinDocu-NAS-Container und testet ihn (Login, Datensätze, lesbare Ablage, Export).
+name: NAS-Server testen
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "nas-server/**"
+      - ".github/workflows/nas-check.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image bauen (wie auf der Synology)
+        working-directory: nas-server
+        run: docker build -t findocu-nas:test .
+      - name: Container starten
+        run: |
+          mkdir -p /tmp/ablage
+          docker run -d --name findocu -p 127.0.0.1:8770:8770 -v /tmp/ablage:/findocu findocu-nas:test
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8770/nas/v1/status && break; sleep 1; done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Selbsttest gegen den Container
+        working-directory: nas-server
+        run: sudo chmod -R a+rX /tmp/ablage; node test.mjs http://127.0.0.1:8770 /tmp/ablage
+      - name: Selbsttest ohne Container
+        working-directory: nas-server
+        run: node test.mjs
+      - name: Container-Log
+        if: always()
+        run: docker logs findocu; docker inspect --format '{{.State.Health.Status}}' findocu

@@ -1,0 +1,277 @@
+/* ============================================================
+   FinDocu-Server für die NAS (Etappe 1)
+   - Node.js ohne Zusatzpakete (node:sqlite, node:http, node:crypto)
+   - Daten: SQLite in <Ablage>/_System/findocu.db
+   - Dokumente: lesbare PDFs unter <Ablage>/Dokumente/<Jahr>/<Kategorie>/
+   - Login: Passwort + Token pro Gerät
+   - Nachts: Export (CSV + JSON) nach <Ablage>/Export und Datenbank-Sicherung
+   Die Ablage ist der verschlüsselte freigegebene Ordner „FinDocu“ der Synology.
+   ============================================================ */
+import http from "node:http";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import crypto from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+
+export const VERSION = "1.0.0";
+const env = process.env;
+const ROOT = path.resolve(env.FD_ABLAGE || "/findocu");
+const PORT = +(env.FD_PORT || 8770);
+const HOST = env.FD_HOST || "0.0.0.0";
+const WEB = env.FD_WEB || "/app/web";
+const ORIGINS = (env.FD_ORIGINS || "https://fido-five.vercel.app,tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173,http://localhost:4173").split(",").map((s) => s.trim()).filter(Boolean);
+const MAX_FILE = +(env.FD_MAX_MB || 200) * 1024 * 1024;
+const EXPORT_HOUR = +(env.FD_EXPORT_HOUR ?? 3);
+const KEEP_DAYS = +(env.FD_KEEP_DAYS || 30);
+
+const DIR = { sys: path.join(ROOT, "_System"), docs: path.join(ROOT, "Dokumente"), exp: path.join(ROOT, "Export"), bak: path.join(ROOT, "_System", "Sicherung") };
+for (const d of Object.values(DIR)) fs.mkdirSync(d, { recursive: true });
+
+/* ---------- Datenbank ---------- */
+export const db = new DatabaseSync(path.join(DIR.sys, "findocu.db"));
+db.exec(`
+PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS records (c TEXT NOT NULL, i TEXT NOT NULL, v TEXT, u INTEGER NOT NULL, d INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (c, i));
+CREATE INDEX IF NOT EXISTS records_u ON records(u);
+CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, rel TEXT NOT NULL, mime TEXT, size INTEGER, sha TEXT, u INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT, token TEXT UNIQUE NOT NULL, created TEXT, seen TEXT, ip TEXT);
+`);
+const metaGet = (k) => db.prepare("SELECT v FROM meta WHERE k=?").get(k)?.v ?? null;
+const metaSet = (k, v) => db.prepare("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(k, String(v));
+// fortlaufende Änderungsnummer statt Uhrzeit – unabhängig von falsch gehenden Uhren
+const nextSeq = () => { const n = (+metaGet("seq") || 0) + 1; metaSet("seq", n); return n; };
+const tx = (fn) => { db.exec("BEGIN"); try { const r = fn(); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; } };
+
+/* ---------- Passwort & Geräte ---------- */
+const hashPw = (pw, salt = crypto.randomBytes(16).toString("hex")) => `scrypt:${salt}:${crypto.scryptSync(pw, salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex")}`;
+const checkPw = (pw, stored) => { if (!stored) return false; const [, salt, h] = stored.split(":"); const a = Buffer.from(hashPw(pw, salt).split(":")[2], "hex"), b = Buffer.from(h, "hex"); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+const tokHash = (t) => crypto.createHash("sha256").update(t).digest("hex");
+function newDevice(name, ip) {
+  const id = crypto.randomBytes(6).toString("hex"), token = crypto.randomBytes(32).toString("base64url"), now = new Date().toISOString();
+  db.prepare("INSERT INTO devices(id,name,token,created,seen,ip) VALUES(?,?,?,?,?,?)").run(id, String(name || "Gerät").slice(0, 80), tokHash(token), now, now, ip || "");
+  return { id, token };
+}
+const FAILS = new Map(); // ip → {n, until}
+function loginBlocked(ip) { const f = FAILS.get(ip); return f && f.until > Date.now(); }
+function loginFailed(ip) { const f = FAILS.get(ip) || { n: 0, until: 0 }; f.n++; if (f.n >= 10) { f.until = Date.now() + 15 * 60e3; f.n = 0; } FAILS.set(ip, f); }
+
+/* ---------- Lesbare Dateiablage ---------- */
+const KAT = [
+  [/rechnung|faktura|invoice/i, "Rechnungen"], [/kontoauszug|auszug/i, "Kontoauszüge"], [/vertrag|polizze|versicherung/i, "Verträge"],
+  [/beleg|bon|quittung|kassen/i, "Belege"], [/lohn|gehalt|bezug/i, "Lohn & Gehalt"], [/steuer|bescheid|finanzamt|svs/i, "Steuer & Behörden"],
+  [/angebot/i, "Angebote"], [/mahnung/i, "Mahnungen"], [/garantie|kaufbeleg/i, "Garantien"]
+];
+const safe = (s, max = 90) => String(s || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "").slice(0, max).trim();
+const EXT = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", "image/webp": "webp", "text/xml": "xml", "application/xml": "xml" };
+export function relPathFor(doc, mime, fallbackName) {
+  const date = String(doc?.documentDate || doc?.createdAt || new Date().toISOString()).slice(0, 10);
+  const year = /^\d{4}/.test(date) ? date.slice(0, 4) : "Ohne Datum";
+  const type = `${doc?.docType || ""} ${doc?.category || ""}`;
+  const kat = doc ? (KAT.find(([re]) => re.test(type))?.[1] || safe(doc.docType, 40) || "Sonstiges") : "Unsortiert";
+  const ext = EXT[mime] || path.extname(fallbackName || doc?.fileName || "").slice(1).toLowerCase() || "bin";
+  const title = safe(doc?.title || doc?.sender || path.parse(fallbackName || doc?.fileName || "").name || "Dokument", 70);
+  return path.join(year, safe(kat, 40), `${date} ${title}.${ext}`);
+}
+function freeRel(rel, id) {
+  const p = path.parse(rel); let cand = rel, n = 2;
+  while (true) { const other = db.prepare("SELECT id FROM files WHERE rel=? AND id<>?").get(cand, id); if (!other && (!fs.existsSync(path.join(DIR.docs, cand)) || db.prepare("SELECT id FROM files WHERE rel=? AND id=?").get(cand, id))) return cand; cand = path.join(p.dir, `${p.name} (${n++})${p.ext}`); }
+}
+const docOf = (id) => { const r = db.prepare("SELECT v FROM records WHERE c='docs' AND i=? AND d=0").get(id); try { return r ? JSON.parse(r.v) : null; } catch { return null; } };
+async function removeEmptyDirs(dir) { while (dir.startsWith(DIR.docs) && dir !== DIR.docs) { try { await fsp.rmdir(dir); } catch { return; } dir = path.dirname(dir); } }
+// verschiebt die Datei, wenn sich Titel/Datum/Typ des Dokuments geändert haben
+async function placeFile(id) {
+  const f = db.prepare("SELECT * FROM files WHERE id=?").get(id); if (!f) return;
+  const want = relPathFor(docOf(id), f.mime, path.basename(f.rel)); if (want === f.rel) return;
+  const rel = freeRel(want, id), from = path.join(DIR.docs, f.rel), to = path.join(DIR.docs, rel);
+  await fsp.mkdir(path.dirname(to), { recursive: true });
+  try { await fsp.rename(from, to); } catch (e) { if (e.code !== "ENOENT") throw e; return; }
+  db.prepare("UPDATE files SET rel=? WHERE id=?").run(rel, id);
+  await removeEmptyDirs(path.dirname(from));
+}
+
+/* ---------- Export & Sicherung ---------- */
+const csvCell = (v) => { if (v == null) return ""; const s = typeof v === "object" ? JSON.stringify(v) : String(v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+function toCsv(rows) {
+  const cols = []; for (const r of rows) for (const k of Object.keys(r)) if (!cols.includes(k)) cols.push(k);
+  return "﻿" + [cols.join(";"), ...rows.map((r) => cols.map((k) => csvCell(r[k])).join(";"))].join("\r\n") + "\r\n";
+}
+export async function runExport(stamp = new Date().toLocaleDateString("sv-SE")) {
+  const out = path.join(DIR.exp, stamp); await fsp.mkdir(out, { recursive: true });
+  const all = db.prepare("SELECT c,i,v FROM records WHERE d=0 ORDER BY c,i").all();
+  const byC = {}; for (const r of all) (byC[r.c] ||= []).push(r);
+  const state = {};
+  for (const [c, list] of Object.entries(byC)) {
+    state[c] = Object.fromEntries(list.map((r) => [r.i, r.v]));
+    const rows = []; for (const r of list) { if (r.i.startsWith("__")) continue; let o; try { o = JSON.parse(r.v); } catch { o = r.v; } rows.push(o && typeof o === "object" && !Array.isArray(o) ? { id: r.i, ...o } : { id: r.i, wert: r.v }); }
+    if (c === "docs") { const fl = Object.fromEntries(db.prepare("SELECT id,rel FROM files").all().map((f) => [f.id, f.rel])); for (const r of rows) { r.datei = fl[r.id] ? path.join("Dokumente", fl[r.id]) : ""; delete r.thumb; } }
+    if (rows.length) await fsp.writeFile(path.join(out, `${safe(c.replace(/^ls:/, ""), 60) || "daten"}.csv`), toCsv(rows));
+  }
+  await fsp.writeFile(path.join(out, "findocu-gesamt.json"), JSON.stringify({ app: "FinDocu", server: VERSION, at: new Date().toISOString(), state }));
+  const bak = path.join(DIR.bak, `findocu-${stamp}.db`);
+  if (!fs.existsSync(bak)) db.exec(`VACUUM INTO '${bak.replace(/'/g, "''")}'`);
+  // alte Exporte/Sicherungen aufräumen
+  const cut = new Date(Date.now() - KEEP_DAYS * 864e5).toLocaleDateString("sv-SE");
+  for (const n of await fsp.readdir(DIR.exp)) if (/^\d{4}-\d{2}-\d{2}$/.test(n) && n < cut) await fsp.rm(path.join(DIR.exp, n), { recursive: true, force: true });
+  for (const n of await fsp.readdir(DIR.bak)) { const m = /findocu-(\d{4}-\d{2}-\d{2})\.db$/.exec(n); if (m && m[1] < cut) await fsp.rm(path.join(DIR.bak, n), { force: true }); }
+  metaSet("lastExport", new Date().toISOString());
+  return { folder: path.join("Export", stamp), collections: Object.keys(byC).length, records: all.length };
+}
+function scheduleExport() {
+  setInterval(() => {
+    const now = new Date(), today = now.toLocaleDateString("sv-SE");
+    if (now.getHours() === EXPORT_HOUR && !String(metaGet("lastExport") || "").startsWith(today) && (metaGet("lastExportDay") !== today)) {
+      metaSet("lastExportDay", today); runExport(today).then((r) => log("Export", r.folder)).catch((e) => log("Export fehlgeschlagen:", e.message));
+    }
+  }, 60e3).unref();
+}
+
+/* ---------- HTTP ---------- */
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+function cors(req, res) {
+  const o = req.headers.origin;
+  if (o && (ORIGINS.includes("*") || ORIGINS.includes(o))) {
+    res.setHeader("Access-Control-Allow-Origin", o); res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-file-name");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Expose-Headers", "x-file-name, x-seq");
+    res.setHeader("Access-Control-Max-Age", "600");
+  }
+}
+const send = (res, code, obj) => { res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(obj)); };
+const fail = (res, code, msg) => send(res, code, { error: msg });
+async function body(req, limit = 20 * 1024 * 1024) {
+  const chunks = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > limit) throw Object.assign(new Error("Zu groß"), { code: 413 }); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+const json = async (req) => { const b = await body(req); try { return b.length ? JSON.parse(b.toString("utf8")) : {}; } catch { throw Object.assign(new Error("Ungültige Daten"), { code: 400 }); } };
+const ipOf = (req) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+function auth(req) {
+  const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || ""); if (!m) return null;
+  const d = db.prepare("SELECT id,name,seen FROM devices WHERE token=?").get(tokHash(m[1].trim())); if (!d) return null;
+  if (!d.seen || Date.now() - Date.parse(d.seen) > 60e3) db.prepare("UPDATE devices SET seen=?, ip=? WHERE id=?").run(new Date().toISOString(), ipOf(req), d.id);
+  return d;
+}
+
+const ROUTES = [];
+const route = (method, re, needAuth, fn) => ROUTES.push({ method, re, needAuth, fn });
+
+route("GET", /^\/nas\/v1\/status$/, false, (req, res) => send(res, 200, { app: "FinDocu-NAS", version: VERSION, setup: !metaGet("pw"), seq: +metaGet("seq") || 0, lastExport: metaGet("lastExport") }));
+
+route("POST", /^\/nas\/v1\/setup$/, false, async (req, res) => {
+  if (metaGet("pw")) return fail(res, 409, "Passwort ist schon festgelegt");
+  const { password, device } = await json(req);
+  if (!password || String(password).length < 8) return fail(res, 400, "Passwort: mindestens 8 Zeichen");
+  metaSet("pw", hashPw(String(password)));
+  send(res, 200, newDevice(device, ipOf(req)));
+});
+route("POST", /^\/nas\/v1\/login$/, false, async (req, res) => {
+  const ip = ipOf(req); if (loginBlocked(ip)) return fail(res, 429, "Zu viele Fehlversuche – in 15 Minuten erneut versuchen");
+  const { password, device } = await json(req);
+  if (!checkPw(String(password || ""), metaGet("pw"))) { loginFailed(ip); await new Promise((r) => setTimeout(r, 800)); return fail(res, 401, metaGet("pw") ? "Passwort falsch" : "Server noch nicht eingerichtet"); }
+  FAILS.delete(ip); send(res, 200, newDevice(device, ip));
+});
+route("POST", /^\/nas\/v1\/logout$/, true, (req, res, dev) => { db.prepare("DELETE FROM devices WHERE id=?").run(dev.id); send(res, 200, { ok: true }); });
+route("POST", /^\/nas\/v1\/password$/, true, async (req, res, dev) => {
+  const { old, password, logoutOthers } = await json(req);
+  if (!checkPw(String(old || ""), metaGet("pw"))) return fail(res, 401, "Altes Passwort falsch");
+  if (!password || String(password).length < 8) return fail(res, 400, "Passwort: mindestens 8 Zeichen");
+  metaSet("pw", hashPw(String(password))); if (logoutOthers) db.prepare("DELETE FROM devices WHERE id<>?").run(dev.id);
+  send(res, 200, { ok: true });
+});
+route("GET", /^\/nas\/v1\/devices$/, true, (req, res, dev) => send(res, 200, { me: dev.id, devices: db.prepare("SELECT id,name,created,seen,ip FROM devices ORDER BY seen DESC").all() }));
+route("DELETE", /^\/nas\/v1\/devices\/([\w-]+)$/, true, (req, res, dev, m) => { db.prepare("DELETE FROM devices WHERE id=?").run(m[1]); send(res, 200, { ok: true }); });
+
+// Datensätze: c = Sammlung (docs, tx, ls:<key>, logos), i = Kennung, v = JSON-Text
+route("GET", /^\/nas\/v1\/records$/, true, (req, res) => {
+  const u = new URL(req.url, "http://x"), since = +(u.searchParams.get("since") || 0);
+  const rows = since > 0 ? db.prepare("SELECT c,i,v,u,d FROM records WHERE u>? ORDER BY u").all(since) : db.prepare("SELECT c,i,v,u,d FROM records WHERE d=0 ORDER BY u").all();
+  send(res, 200, { seq: +metaGet("seq") || 0, full: !(since > 0), records: rows.map((r) => (r.d ? { c: r.c, i: r.i, u: r.u, d: 1 } : { c: r.c, i: r.i, u: r.u, v: r.v })) });
+});
+route("POST", /^\/nas\/v1\/records$/, true, async (req, res) => {
+  const { changes } = await json(req);
+  if (!Array.isArray(changes)) return fail(res, 400, "changes fehlt");
+  const movedDocs = [];
+  const seq = tx(() => {
+    const s = nextSeq();
+    const up = db.prepare("INSERT INTO records(c,i,v,u,d) VALUES(?,?,?,?,?) ON CONFLICT(c,i) DO UPDATE SET v=excluded.v,u=excluded.u,d=excluded.d");
+    for (const ch of changes) {
+      if (!ch || typeof ch.c !== "string" || typeof ch.i !== "string" || !ch.c || !ch.i) continue;
+      const del = ch.v == null;
+      if (!del && typeof ch.v !== "string") continue;
+      up.run(ch.c, ch.i, del ? null : ch.v, s, del ? 1 : 0);
+      if (ch.c === "docs") movedDocs.push([ch.i, del]);
+    }
+    return s;
+  });
+  for (const [id, del] of movedDocs) if (!del) await placeFile(id).catch((e) => log("Verschieben fehlgeschlagen", id, e.message));
+  send(res, 200, { seq });
+});
+
+// Dateien (Original-PDF/Bild eines Dokuments, Kennung = Dokument-id)
+route("GET", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) => {
+  const f = db.prepare("SELECT * FROM files WHERE id=?").get(m[1]); if (!f) return fail(res, 404, "Datei nicht vorhanden");
+  const p = path.join(DIR.docs, f.rel); let st; try { st = await fsp.stat(p); } catch { return fail(res, 404, "Datei fehlt in der Ablage: " + f.rel); }
+  res.writeHead(200, { "content-type": f.mime || "application/octet-stream", "content-length": st.size, "x-file-name": encodeURIComponent(path.basename(f.rel)), "cache-control": "private, max-age=0" });
+  fs.createReadStream(p).pipe(res);
+});
+route("PUT", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) => {
+  const id = m[1], mime = String(req.headers["content-type"] || "application/octet-stream").split(";")[0].trim();
+  const name = decodeURIComponent(String(req.headers["x-file-name"] || ""));
+  const buf = await body(req, MAX_FILE);
+  const old = db.prepare("SELECT * FROM files WHERE id=?").get(id);
+  const rel = freeRel(relPathFor(docOf(id), mime, name || old?.rel), id);
+  const abs = path.join(DIR.docs, rel), tmp = abs + ".tmp-" + process.pid;
+  await fsp.mkdir(path.dirname(abs), { recursive: true });
+  await fsp.writeFile(tmp, buf); await fsp.rename(tmp, abs);
+  if (old && old.rel !== rel) { await fsp.rm(path.join(DIR.docs, old.rel), { force: true }); await removeEmptyDirs(path.dirname(path.join(DIR.docs, old.rel))); }
+  const sha = crypto.createHash("sha256").update(buf).digest("hex"), s = nextSeq();
+  db.prepare("INSERT INTO files(id,rel,mime,size,sha,u) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET rel=excluded.rel,mime=excluded.mime,size=excluded.size,sha=excluded.sha,u=excluded.u").run(id, rel, mime, buf.length, sha, s);
+  send(res, 200, { id, path: path.join("Dokumente", rel), size: buf.length, sha });
+});
+route("DELETE", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) => {
+  const f = db.prepare("SELECT * FROM files WHERE id=?").get(m[1]);
+  if (f) { await fsp.rm(path.join(DIR.docs, f.rel), { force: true }); await removeEmptyDirs(path.dirname(path.join(DIR.docs, f.rel))); db.prepare("DELETE FROM files WHERE id=?").run(m[1]); }
+  send(res, 200, { ok: true });
+});
+route("GET", /^\/nas\/v1\/files$/, true, (req, res) => send(res, 200, { files: db.prepare("SELECT id,rel,mime,size,sha,u FROM files ORDER BY rel").all() }));
+route("POST", /^\/nas\/v1\/export$/, true, async (req, res) => send(res, 200, await runExport()));
+
+/* ---------- statische Web-App (optional, falls nach /app/web kopiert) ---------- */
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".wasm": "application/wasm", ".mjs": "text/javascript" };
+async function serveWeb(req, res) {
+  if (!fs.existsSync(WEB)) return false;
+  let p = decodeURIComponent(new URL(req.url, "http://x").pathname); if (p.endsWith("/")) p += "index.html";
+  let abs = path.join(WEB, path.normalize(p).replace(/^(\.\.[/\\])+/, ""));
+  if (!abs.startsWith(WEB)) return false;
+  if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) abs = path.join(WEB, "index.html");
+  if (!fs.existsSync(abs)) return false;
+  res.writeHead(200, { "content-type": MIME[path.extname(abs)] || "application/octet-stream", "cache-control": /\/assets\//.test(abs) ? "public, max-age=31536000, immutable" : "no-cache" });
+  fs.createReadStream(abs).pipe(res); return true;
+}
+
+export const server = http.createServer(async (req, res) => {
+  cors(req, res);
+  if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+  const p = new URL(req.url, "http://x").pathname;
+  try {
+    for (const r of ROUTES) {
+      if (r.method !== req.method) continue; const m = r.re.exec(p); if (!m) continue;
+      let dev = null; if (r.needAuth && !(dev = auth(req))) return fail(res, 401, "Nicht angemeldet");
+      return await r.fn(req, res, dev, m);
+    }
+    if (p.startsWith("/nas/")) return fail(res, 404, "Unbekannt");
+    if (req.method === "GET" && (await serveWeb(req, res))) return;
+    fail(res, 404, "Nicht gefunden");
+  } catch (e) {
+    log("Fehler", req.method, p, e.message);
+    if (!res.headersSent) fail(res, e.code >= 400 && e.code < 600 ? e.code : 500, e.message || "Serverfehler");
+  }
+});
+
+if (!env.FD_NO_LISTEN) {
+  server.listen(PORT, HOST, () => log(`FinDocu-NAS ${VERSION} läuft auf ${HOST}:${PORT}, Ablage ${ROOT}`));
+  scheduleExport();
+}

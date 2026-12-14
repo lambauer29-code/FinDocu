@@ -1,0 +1,23 @@
+# Projekt für den Synology Container Manager (Ordner /docker/findocu)
+services:
+  findocu:
+    build: .
+    image: findocu-nas:latest
+    container_name: findocu
+    restart: unless-stopped
+    ports:
+      # nur auf der NAS selbst erreichbar – von außen über Tailscale (HTTPS)
+      - "127.0.0.1:8770:8770"
+    environment:
+      - TZ=Europe/Vienna
+      # Uhrzeit für den nächtlichen Export (0–23)
+      - FD_EXPORT_HOUR=3
+      # wie viele Tage Exporte und Datenbank-Sicherungen aufgehoben werden
+      - FD_KEEP_DAYS=30
+    volumes:
+      # verschlüsselter freigegebener Ordner „FinDocu“ – Datenbank, Dokumente, Exporte
+      - /volume1/FinDocu:/findocu
+      # Programm direkt aus dem Ordner: Update = Datei ersetzen + Container neu starten
+      - ./server.mjs:/app/server.mjs:ro
+      # optional: Web-Oberfläche (Inhalt von dist/) – dann ist FinDocu direkt unter der NAS-Adresse erreichbar
+      - ./web:/app/web:ro
