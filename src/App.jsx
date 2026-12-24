@@ -21517,7 +21517,7 @@ html body .stbrfmts .stbprev{height:auto!important;min-height:0!important;align-
 .jstrip.jsb .jstxt b{flex:0 1 auto;min-width:0}.jstrip.jsb .jstxt small{flex:1 1 0;min-width:0}
 .jstrip.jsc{margin:10px 10px -66px;border:1px solid var(--line);border-radius:14px;padding:8px 10px 8px 14px;top:10px;background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 8px 26px #0005}
 .jcenter.js-c>.jstrip+*{padding-top:66px}
-@media (max-width:900px){.jstrip.jsb .jstxt small{display:none}
+@media (max-width:900px){.jstrip.jsb .jstxt small{display:none}}   /* v1.5.0: Klammer fehlte – alles danach galt nur bis 900 px Breite */
 
 /* v0.99.31: Adressfelder */
 .addrf{display:flex;flex-direction:column;gap:8px;border:0!important;padding:0!important;margin:4px 0 0!important;background:none!important;box-shadow:none!important;min-width:0}
@@ -21599,4 +21599,16 @@ html body .stmtbar .chip.on{background:color-mix(in srgb,var(--acc) 18%,transpar
 .sbrow .thumb,.sbrow img{width:38px!important;height:48px!important;flex:none;border-radius:6px;object-fit:cover}
 .sbr{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none;font-size:13px}
 .lupetog:disabled{opacity:.4;cursor:not-allowed}
+/* ===== v1.5.0 Design-Korrekturen aus dem Prüfbericht ===== */
+/* D2/D3: Kacheln richten sich nach ihrer eigenen Breite (nicht nach der des Fensters) */
+.dash .wbody{container-type:inline-size}
+.rlkpis b{display:block;overflow:hidden;text-overflow:ellipsis}.rlkpis small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:430px){
+  .rlkpis.sm{grid-template-columns:1fr 1fr}.rlkpis.sm>div:first-child{grid-column:1/-1}
+  .donutwrap{flex-direction:column;align-items:stretch}.donutwrap .donut{align-self:center}
+}
+/* D7/D4: Ablagefeld überall gleich – volle Breite, Text in ein bis zwei Zeilen statt schmalem Kasten */
+.docdrop{width:100%;min-width:0}
+.uniwidget .docdrop b{font-size:14px!important;line-height:1.3}.uniwidget .docdrop small{font-size:12px!important;line-height:1.35}
+
 `;
