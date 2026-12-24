@@ -38,7 +38,7 @@ export async function installPlatform() {
   HTMLAnchorElement.prototype.click = function () {
     if (this.hasAttribute("download") && /^(blob|data):/.test(this.href)) {
       const name = this.getAttribute("download") || "FinDocu-Datei";
-      fetch(this.href).then((r) => r.blob()).then((b) => saveFile(b, name)).catch((e) => alert("Speichern fehlgeschlagen: " + e.message));
+      fetch(this.href).then((r) => r.blob()).then((b) => saveFile(b, name)).catch((e) => dispatchEvent(new CustomEvent("findocu-msg", { detail: "Speichern fehlgeschlagen: " + e.message })));
       return;
     }
     return aClick.call(this);
@@ -55,7 +55,7 @@ export async function installPlatform() {
     if (!url) return null;
     const u = String(url);
     if (/^(https?:|mailto:|tel:)/.test(u)) { openExternal(u); return dummy; }
-    if (/^(blob|data):/.test(u)) { fetch(u).then((r) => r.blob()).then(openBlob).catch((e) => alert("Öffnen fehlgeschlagen: " + e.message)); return dummy; }
+    if (/^(blob|data):/.test(u)) { fetch(u).then((r) => r.blob()).then(openBlob).catch((e) => dispatchEvent(new CustomEvent("findocu-msg", { detail: "Öffnen fehlgeschlagen: " + e.message }))); return dummy; }
     return null;
   };
 }

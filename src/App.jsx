@@ -2282,6 +2282,7 @@ async function lockCheck(pw) {
   const h = await lockHash(pw, l.salt, l.iter); return h.hash === l.hash;
 }
 const lockActive = () => !!ls.get("appLock", null);
+const AUTO_LOCK_MS = 5 * 60e3;
 function LockScreen({ onUnlock }) {
   const [pw, setPw] = useState(""), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const bio = bioEnabled();
@@ -2312,8 +2313,12 @@ function LockScreen({ onUnlock }) {
 export default function App() {
   const [unlocked, setUnlocked] = useState(() => { try { return !lockActive() || sessionStorage.getItem("findocuUnlocked") === "1"; } catch { return !lockActive(); } });
   useEffect(() => { const h = () => setUnlocked(false); window.addEventListener("findocu-lock", h); return () => window.removeEventListener("findocu-lock", h); }, []);
+  // v1.5.0: Sperre auch nach längerer Pause im Hintergrund (vorher nur beim Kaltstart). Die App bleibt dahinter geöffnet, Eingaben gehen nicht verloren.
+  const [autoLocked, setAutoLocked] = useState(false);
+  useEffect(() => { let away = 0; const v = () => { if (document.hidden) away = Date.now(); else if (away && lockActive() && Date.now() - away > AUTO_LOCK_MS) setAutoLocked(true); };
+    document.addEventListener("visibilitychange", v); return () => document.removeEventListener("visibilitychange", v); }, []);
   if (!unlocked) { applyTheme(effectiveTheme(ls.get("theme", "auto"))); return <><style>{CSS}</style><LockScreen onUnlock={() => setUnlocked(true)} /></>; }
-  return <AppMain />;
+  return <><AppMain />{autoLocked && <div className="autolock"><LockScreen onUnlock={() => setAutoLocked(false)} /></div>}</>;
 }
 function AppMain() {
   const [docs, setDocs] = useState([]);
@@ -2469,6 +2474,8 @@ function AppMain() {
   useEffect(() => { db.allTx().then(setTxs); }, []);
 
   const notify = (m) => { setToast(m); setTimeout(() => setToast(""), 3000); };
+  // Meldungen aus Hilfsdateien (z. B. platform.js) – vorher Systemmeldung (alert)
+  useEffect(() => { const h = (e) => notify(String(e.detail || "")); addEventListener("findocu-msg", h); return () => removeEventListener("findocu-msg", h); }, []);
   const nas = useNasAgent(notify);
   const active = useMemo(() => docs.filter((d) => !d.deletedAt), [docs]);
   const recurring = useMemo(() => detectRecurring(txs), [txs]);
@@ -11749,10 +11756,14 @@ function Scanner({ onDone, onClose, initial = null }) {
   const [filter, setFilter] = useState(() => ls.get("scanFilter", "dokument"));
   const [cash, setCash] = useState(false);
 
+  // v1.5.0: Vorschau-Adressen wieder freigeben (vorher blieb bei jedem Filterwechsel ein Satz Bilder im Speicher)
+  const urlsRef = useRef(new Map());
+  useEffect(() => { const live = new Set(pages.map((p) => p.url)); for (const [u, at] of urlsRef.current) if (!live.has(u) && Date.now() - at > 5000) { URL.revokeObjectURL(u); urlsRef.current.delete(u); } }, [pages]);
+  useEffect(() => () => { for (const u of urlsRef.current.keys()) URL.revokeObjectURL(u); }, []);
   async function render(src, corners, f) {
     const out = applyFilter(warp(src, corners), f);
     const blob = await toJpeg(out);
-    return { blob, url: URL.createObjectURL(blob) };
+    const url = URL.createObjectURL(blob); urlsRef.current.set(url, Date.now()); return { blob, url };
   }
   const rawRef = useRef([]);
   async function onShot(file, idx = pages.length) {
@@ -19308,6 +19319,7 @@ html.fg .win .btn.danger{font-size:17px}
 html.fg .txrow .caticon,html.fg .ditem.center .caticon{width:47px!important;height:47px!important;display:inline-flex!important;align-items:center;justify-content:center;font-size:23px!important;line-height:1;padding:0}
 .bkh{margin:16px 0 4px;font-size:18px}.bkimp{margin-top:14px;padding:14px;border-radius:16px;background:var(--card2)}
 
+.autolock{position:fixed;inset:0;z-index:100000}.autolock .lockscreen{z-index:100000}
 .lockscreen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px;z-index:100}
 .lockbox{width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
 .lockbox .lockicon{width:84px;height:84px;border-radius:22px;margin-bottom:6px}
