@@ -2,6 +2,20 @@ const e=`# FinDocu – Finanzen und Dokumente (PWA)
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.5.0 – Prüfbericht eingebaut, verschlüsseltes Backup, schnellerer Start
+Die ganze App wurde auf Fehler geprüft; alles aus dem Prüfbericht ist eingebaut. NAS-Server jetzt **Version 1.1.0** (Update: neues Paket auf die NAS kopieren und das Projekt im Container Manager **neu erstellen**, weil sich \`docker-compose.yml\` geändert hat).
+- **Fehler behoben:** zwei Abstürze (Fenster-Rahmen, Fahrtenbuch), Auffangseite statt weißer Seite, Betragsfelder nehmen „12,5“ und „1.234,50“, Tags mit Komma, Sammelbuchungen im CAMT-Import, unmögliche Datumsangaben, Kategorien-Regeln mit Wortgrenzen, Kilometergeld (eingestellter Satz, 30.000 km je Jahr), SVS-Unfallversicherung 2025, Fixkosten ohne Anbieter, Kassabuch „Dokument verknüpfen“.
+- **NAS sicherer:** Der Server lehnt veraltete Schreibzugriffe ab (zwei Geräte überschreiben sich nicht mehr), Gelöschtes bleibt 30 Tage im Server-Papierkorb (\`_Papierkorb\`), Massenlöschungen werden angehalten und nachgefragt, Rechnungs-, Kassabuch-, Kunden- und Artikelnummern vergibt der Server. Status und Health verraten ohne Anmeldung nichts mehr.
+- **Verschlüsseltes Backup am Server** (AES-256-GCM, jede Nacht, nur Geändertes) in den Ordner \`FinDocu-Backup\`; Wiederherstellen mit \`restore.mjs\`. Für die Kopie in die Cloud den Ordner mit Synology „Cloud Sync“ abgleichen (siehe \`nas-server/ANLEITUNG.md\`).
+- **Abgleich nur für Geändertes:** im Leerlauf nur eine kurze Nachfrage bei der NAS; geräte-eigene Einstellungen (Spaltenbreiten, Zoom …) bleiben am Gerät. Mit NAS gleicht der Cloud-Sync nur Daten ab, keine Dateien.
+- **Import:** gleicher Zeitraum aus anderem Format (CSV, dann CAMT/PDF) wird erkannt und nachgefragt. Backup einspielen: „Ersetzen“ oder „Nur ergänzen“.
+- **Bedienung:** überall eigene Dialoge statt Systemmeldungen; Schutzabfrage schließt das Fenster nur, wenn das Speichern geklappt hat; App-Sperre greift auch nach 5 Minuten im Hintergrund; Enter im Journal bestätigt nur im Prüf-Modus.
+- **Design:** Übersicht-Kacheln richten sich nach ihrer Breite, Ablagefeld überall gleich, Steuerberater-Monatspunkte, Spalte „Fällig“, heller Modus. Handy: Zurück-Knopf unten links, Plus-Knopf kleiner und weicht beim Scrollen aus. **iPad hochkant** wählbar (Einstellungen → Darstellung): wie am iPhone oder schmale Seitenleiste. Eine seit v0.99.31 fehlende Klammer im Stylesheet ist behoben – Regeln danach galten nur bis 900 px Breite.
+- **Schnellerer Start:** selten gebrauchte Bereiche liegen in \`src/parts/\` und werden bei Bedarf geladen (Hauptdatei 2,0 → 1,3 MB), danach im Leerlauf vorgeladen. Schriften kommen aus der App selbst, nichts wird mehr von Google Fonts geladen. Einstellungen → Datenschutz zeigt, welche Daten das Gerät verlassen.
+- **KI:** Standard-Modell \`claude-sonnet-5-6\`.
+- **Für Entwickler:** Änderungen an ausgelagerten Bereichen direkt in \`src/parts/*.jsx\`; \`tools/split.mjs\` war das einmalige Aufteil-Werkzeug.
+- **Nicht am Gerät getestet:** Mac-App, Windows-App (Korrektur „Im Explorer zeigen“), iPhone/iPad, Docker-Image.
+
 ## v1.4.0 – Reiner Client, Face ID, Schnellaktionen am iPhone
 Mit NAS: Dateien (PDFs, Fotos) bleiben nur bis zum Hochladen am Gerät, danach kommen sie beim Öffnen von der NAS und werden nicht mehr lokal gespeichert – der Speicher am iPhone/iPad/Mac bleibt frei. Beim Verbinden mit der NAS wird die App-Sperre mit dem Server-Passwort eingeschaltet; unter Einstellungen → Datenschutz lässt sich Face ID / Touch ID / Windows Hello dazuschalten (iPhone-App nativ, sonst über das Gerät im Browser). iPhone/iPad-App: nativer Dokumentscanner (Kanten erkennen, entzerren, mehrere Seiten) und Schnellaktionen am App-Symbol: „Bon scannen“ (öffnet Ausgabe erfassen mit Scan), „Ausgabe erfassen“, „Dokument scannen“.
 
