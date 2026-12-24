@@ -13218,6 +13218,10 @@ function DiskBackupCard({ notify, onRestore, ver }) {
     </>}
   </section>);
 }
+// v1.5.0: mit NAS sind die Sicherungen am Gerät Nebensache → eingeklappt (die Karten bleiben dieselben, es wird nichts entfernt)
+function BkFold({ fold, children }) {
+  return fold ? <details className="bkfold"><summary>Sicherung und Speicher an diesem Gerät <small className="muted">– mit NAS nicht nötig</small></summary>{children}</details> : children;
+}
 function DiskUsageCard({ docs, txs, ver }) {
   const [info, setInfo] = useState(null), [err, setErr] = useState("");
   useEffect(() => { (async () => { try { const dir = dkCfg().on ? await dkDir() : null; setInfo(await native("disk_info", { dir })); } catch (e) { setErr(e.message || String(e)); } })(); }, [docs, txs, ver]);
@@ -13232,7 +13236,8 @@ function DiskUsageCard({ docs, txs, ver }) {
       {info.free < 2147483648 && <p className="red small">Wenig freier Speicher – Backups und neue Dokumente könnten fehlschlagen.</p>}
     </> : err ? <p className="red small">✕ {err}</p> : <p className="muted small">Lade …</p>}
     <p className="muted small bkline">{docs} Dokumente · {txs} Umsätze</p>
-    <p className="muted small">Die Daten liegen auf dieser Festplatte im Benutzerordner (Library) und werden von Time Machine mitgesichert. Die App löscht sie nicht von selbst.</p>
+    {NAS.nasOn() ? <p className="muted small">Dokumente, Dateien und alle Daten liegen auf der NAS. Auf diesem Gerät liegt nur eine Arbeitskopie der Daten (ohne die Dateien) – sie wird beim Start mit der NAS abgeglichen.</p>
+      : <p className="muted small">Die Daten liegen auf dieser Festplatte im Benutzerordner der App{/Mac/i.test(navigator.userAgent) ? " (Library) und werden von Time Machine mitgesichert" : ""}. Die App löscht sie nicht von selbst.</p>}
   </section>);
 }
 async function createAutoBackup(reason = "auto") {
@@ -13518,8 +13523,10 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
     "backup": <><SetSec id="backup" title="Datensicherung">
         <NasSettings notify={notify} />
         <SyncSettings notify={notify} />
+        <BkFold fold={NAS.nasOn()}>
         <section className="bkcard">
           <h4>Verschlüsseltes Backup</h4>
+          {NAS.nasOn() && <p className="muted small bkline">Mit NAS sichert der Server (Karte oben). Dieses Backup brauchst du nur noch für einen Umzug oder als zusätzliche Kopie – am besten „ohne Dateien“.</p>}
           <div className="actions">
             <button className={"btn bkpress" + (bkOpen ? " on" : "")} disabled={busy} onClick={() => setBkOpen(true)}>🔐 Backup speichern</button>
             <button className="btn" disabled={busy} onClick={() => importRef.current.click()}>🔓 Backup wiederherstellen</button>
@@ -13534,10 +13541,11 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
         </section>
         <section className="bkcard">
           <h4>Automatische Backups</h4>
+          {NAS.nasOn() && <p className="muted small bkline"><b>Mit NAS ausgeschaltet:</b> Die NAS sichert jede Nacht selbst. Am Gerät werden keine automatischen Sicherungen mehr angelegt; „Jetzt sichern“ geht weiterhin.</p>}
           <label className="bklabel">Intervall</label>
           <PickMenu click icon="🔄" label={AB_INTERVALS.find(([k]) => k === abIv)?.[1] || "Aus"} title="Intervall" items={AB_INTERVALS.map(([k, l, sub]) => ({ k, title: l, sub, on: abIv === k, run: () => setAbIv(k) }))} />
           <p className="muted small bkline">Letztes Auto-Backup: <b>{fmtStamp(ls.get("lastAutoBackup", ""))}</b>{abIv === "aus" ? " (deaktiviert)" : ""}{abCount != null ? ` · ${abCount} von ${AB_MAX} gespeichert` : ""}</p>
-          <p className="muted small bkline">Letztes externes Backup: <b>{fmtStamp(ls.get("lastExtBackup", ""))}</b>{(() => { const l = ls.get("lastExtBackup", ""); const d = l ? Math.floor((Date.now() - new Date(l)) / 864e5) : null; return d == null ? <span className="red"> – bitte bald sichern</span> : d > 30 ? <span className="red"> – vor {d} Tagen</span> : null; })()}</p>
+          <p className="muted small bkline">Letztes externes Backup: <b>{fmtStamp(ls.get("lastExtBackup", ""))}</b>{NAS.nasOn() ? null : (() => { const l = ls.get("lastExtBackup", ""); const d = l ? Math.floor((Date.now() - new Date(l)) / 864e5) : null; return d == null ? <span className="red"> – bitte bald sichern</span> : d > 30 ? <span className="red"> – vor {d} Tagen</span> : null; })()}</p>
           <div className="actions">
             <button className={"btn bkpress" + (abBusy ? " on" : "")} disabled={abBusy} onClick={async () => { setAbBusy(true); try { await createAutoBackup("manuell"); notify(hasDisk ? (dkCfg().on ? "Sicherung in der App und im Backup-Ordner erstellt" : "Sicherung in der App erstellt") : "Sicherung im Browser erstellt"); } catch (e) { notify("Sicherung fehlgeschlagen: " + e.message); } finally { setAbBusy(false); } }}>{abBusy ? "⏳ Sichere …" : "💾 Jetzt sichern"}</button>
             <button className="btn" onClick={() => setAbOpen(true)}>📋 Auto-Backups verwalten</button>
@@ -13553,8 +13561,10 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
           </> : <p className="muted small">Speicherangaben werden von diesem Browser nicht unterstützt.</p>}
           <p className="muted small bkline">{docs.length} Dokumente · {txs.length} Umsätze</p>
           <p className="muted small bkline">Dauerhafter Speicher: {persist ? <b className="ok">✓ aktiv – der Browser löscht die Daten nicht von selbst</b> : <><b>nicht aktiv</b> <button className="link" onClick={async () => { const ok = await navigator.storage?.persist?.(); setPersist(!!ok); notify(ok ? "Dauerhafter Speicher aktiviert" : "Der Browser hat dauerhaften Speicher abgelehnt – am iPhone hilft „Zum Home-Bildschirm“"); }}>aktivieren</button></>}</p>
-          <p className="muted small">Dokumente, Dateien und Umsätze liegen in IndexedDB, Einstellungen und Listen (Rechnungen, Kunden, Kassabuch …) im localStorage – beides nur in diesem Browser auf diesem Gerät.</p>
+          {NAS.nasOn() ? <p className="muted small">Dokumente, Dateien und alle Daten liegen auf der NAS. In diesem Browser liegt nur eine Arbeitskopie der Daten (ohne die Dateien) – sie wird beim Start mit der NAS abgeglichen.</p>
+            : <p className="muted small">Dokumente, Dateien und Umsätze sowie Einstellungen und Listen (Rechnungen, Kunden, Kassabuch …) liegen nur in diesem Browser auf diesem Gerät.</p>}
         </section>}
+        </BkFold>
         <SettingsTransfer notify={notify} />
         <WipeAll docs={docs.length} txs={txs.length} />
         {bkOpen && <Win id="bksave" onClose={() => setBkOpen(false)} small dirty={!!(bkPw || bkPw2)}>
@@ -17794,6 +17804,7 @@ function DunningPage({ setTab, book }) {
 const DUN_COLS = { flex: "cust", trail: 40, cols: [["cust", "Kunde"], ["nr", "Rechnung", 104], ["due", "Fällig", 92], ["since", "Überfällig", 84], ["last", "Gemahnt", 96], ["amt", "Betrag", 96], ["stage", "Frist", 70], ["make", "Erstellen", 170], ["st", "Status", 116], ["acts", "Aktionen", 110]] };
 const DUNH_COLS = { flex: "cust", trail: 190, trailLbl: "Aktionen", cols: [["cust", "Kunde"], ["stage", "Stufe", 130], ["nr", "Rechnung", 120], ["date", "Datum", 104], ["due", "Frist", 104], ["fee", "Spesen", 90], ["amt", "Betrag", 110], ["stat", "Status", 120]] };
 const CSS = `
+.bkfold { margin: 10px 0; } .bkfold > summary { cursor: pointer; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-weight: 600; } .bkfold[open] > summary { margin-bottom: 10px; }
 input.badamt{border-color:var(--neg,#e5484d)!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--neg,#e5484d) 25%,transparent)}
 :root{color-scheme:light;--bg:#f3f5f9;--card:#ffffff;--card2:#f6f8fb;--line:#e6e9ef;--txt:#0f1b2d;--mut:#6b7686;--acc:#0b63f6;--acc2:#00b3a4;--red:#e5484d;--warn:#e88a00;--ok:#16a34a;
   --shadow:0 1px 2px #0f1b2d0d,0 4px 14px #0f1b2d0f;--hero:linear-gradient(135deg,#0b3d91 0%,#0b63f6 55%,#00b3a4 100%)}
