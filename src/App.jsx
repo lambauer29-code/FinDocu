@@ -788,6 +788,8 @@ const ls = {
     // v1.5.0: voller Gerätespeicher wird nicht mehr verschwiegen (vorher ging die Änderung lautlos verloren)
     catch (e) { if (isQuotaErr(e)) lsFull(k); else console.warn("Speichern fehlgeschlagen:", k, e?.message); } }
 };
+// v1.5.0: Schreiben von außerhalb der zuständigen Seite – offene Fenster/Seiten mit useLsState übernehmen den neuen Stand (sonst überschreiben sie ihn beim nächsten Speichern)
+const lsSetLive = (k, v) => { ls.set(k, v); queueMicrotask(() => window.dispatchEvent(new CustomEvent("findocu-ls", { detail: { key: k, src: null } }))); };
 let lsFullAt = 0;
 function lsFull(k) {
   console.warn("Gerätespeicher voll beim Speichern von", k);
@@ -2529,7 +2531,7 @@ function AppMain() {
     setTxs(list); await db.putTxs(changed);
     const t = list.find((x) => x.id === txId);
     setDocs((prev) => prev.map((d) => {
-      if (docId && d.id === docId && d.direction !== "einnahme" && !d.paid) { const n = { ...d, paid: true, paidDate: t?.date }; db.putDoc(n); return n; }
+      if (docId && d.id === docId && d.direction !== "einnahme" && !d.paid) { const n = { ...d, paid: true, paidDate: t?.date }; db.putDoc(n).catch((e) => notify("Speichern fehlgeschlagen: " + saveErrText(e))); return n; }
       return d;
     }));
   }
@@ -2697,11 +2699,12 @@ function AppMain() {
     }
     const el = camGlobal.current; if (!el) return setScanOpen(true); el.value = ""; el.click();
   };
+  const startScanRef = useRef(null); startScanRef.current = startScan;
   // Schnellaktionen am App-Symbol (iPhone/iPad): Bon scannen → Ausgabe mit Scan, Ausgabe erfassen, Dokument scannen
   useEffect(() => { onShortcut((t) => {
     if (t === "scan") { setTab("cash"); setTimeout(() => setManualTx({ dir: "out", scan: true }), 150); }
     else if (t === "expense") { setTab("cash"); setTimeout(() => setManualTx({ dir: "out" }), 150); }
-    else if (t === "doc") { setTab("docs"); setTimeout(startScan, 150); }
+    else if (t === "doc") { setTab("docs"); setTimeout(() => startScanRef.current?.(), 150); }   // v1.5.0: aktuelle Funktion statt der vom ersten Aufbau
   }); }, []);
   const scanFor = (cb) => { scanCb.current = cb; startScan(); };
   async function saveCash(t, att) {
@@ -2777,9 +2780,9 @@ function AppMain() {
     const inv = ls.get("invoices", []), hit = inv.filter((x) => x.paidTx && set.has(x.paidTx));
     if (hit.length) {
       const reopen = !ask || (await uiAsk(hit.length === 1 ? `Diese Buchung ist die Zahlung zu Rechnung ${hit[0].number}.\n\nRechnung wieder auf „offen“ setzen?` : `${hit.length} Buchungen sind Zahlungen zu Rechnungen.\n\nDiese Rechnungen wieder auf „offen“ setzen?`));
-      ls.set("invoices", inv.map((x) => (x.paidTx && set.has(x.paidTx) ? { ...x, paidTx: undefined, paidTxCreated: undefined, ...(reopen ? { status: "offen", paidAt: undefined, paidAccount: undefined, payMethod: undefined } : {}) } : x)));
+      lsSetLive("invoices", inv.map((x) => (x.paidTx && set.has(x.paidTx) ? { ...x, paidTx: undefined, paidTxCreated: undefined, ...(reopen ? { status: "offen", paidAt: undefined, paidAccount: undefined, payMethod: undefined } : {}) } : x)));
     }
-    const fb = ls.get("fbook", null); if (fb?.entries?.some((e) => e.txId && set.has(e.txId))) ls.set("fbook", { ...fb, entries: fb.entries.map((e) => (e.txId && set.has(e.txId) ? { ...e, txId: null } : e)) });
+    const fb = ls.get("fbook", null); if (fb?.entries?.some((e) => e.txId && set.has(e.txId))) lsSetLive("fbook", { ...fb, entries: fb.entries.map((e) => (e.txId && set.has(e.txId) ? { ...e, txId: null } : e)) });
   }
   async function deleteTx(t, o = {}) {
     if (!o.force && !(await retainGuard([{ title: `Buchung ${fmtDate(t.date)} · ${t.counterparty || t.purpose || ""} · ${fmtMoney(t.amount)}`, end: rtTxEnd(t, accounts) }], "data"))) return false;
@@ -2803,7 +2806,7 @@ function AppMain() {
     if (prot.length && !(await retainGuard(prot.map((t) => ({ title: `Buchung ${fmtDate(t.date)} · ${t.counterparty || t.purpose || ""}`, end: rtTxEnd(t, accounts) })), "data"))) return false;
     const ids = txs.filter((t) => t.accountId === id).map((t) => t.id);
     await unlinkTxRefs(ids);
-    ls.set("invoices", ls.get("invoices", []).map((x) => (x.paidAccount === id ? { ...x, paidAccount: undefined } : x)));
+    lsSetLive("invoices", ls.get("invoices", []).map((x) => (x.paidAccount === id ? { ...x, paidAccount: undefined } : x)));
     await db.delTxs(ids); setTxs((p) => p.filter((t) => t.accountId !== id)); setAccounts((a) => a.filter((x) => x.id !== id));
   }
 
@@ -2844,7 +2847,7 @@ function AppMain() {
     const set = new Set(ids); if (!set.size) return;
     const ch = txsRef.current.filter((t) => t.docId && set.has(t.docId)).map((t) => ({ ...t, docId: undefined }));
     if (ch.length) { const m = new Map(ch.map((t) => [t.id, t])); const l = txsRef.current.map((t) => m.get(t.id) || t); txsRef.current = l; setTxs(l); await db.putTxs(ch); }
-    const upd = (k, f, d = []) => { const v = ls.get(k, d); const n = f(v); if (JSON.stringify(n) !== JSON.stringify(v)) ls.set(k, n); };
+    const upd = (k, f, d = []) => { const v = ls.get(k, d); const n = f(v); if (JSON.stringify(n) !== JSON.stringify(v)) lsSetLive(k, n); };
     upd("invoices", (l) => l.map((x) => (x.belegDoc && set.has(x.belegDoc) ? { ...x, belegDoc: undefined } : x)));
     upd("contractList", (l) => l.map((c) => (c.docIds?.some((i) => set.has(i)) ? { ...c, docIds: c.docIds.filter((i) => !set.has(i)) } : c)));
     upd("besitz", (l) => l.map((a) => (a.docId && set.has(a.docId) ? { ...a, docId: null } : a)));
@@ -3008,13 +3011,13 @@ function AppMain() {
     if (d.isVirt) { const orig = fixDocs.find((x) => x.id === d.id); if (orig && d.deadlines.some((x) => x.date !== orig.deadlines.find((o) => o.id === x.id)?.date)) { notify("Diese Termine ergeben sich automatisch – Datum hier nicht änderbar"); return; } dlSaveVirt(d); setCtVer((v) => v + 1); return; }
     if (d.isAsset) {
       const dl = d.deadlines.find((x) => x.date && (astDocs.find((y) => y.id === d.id)?.deadlines || []).some((o) => o.id === x.id && o.done !== x.done)) || d.deadlines[0];
-      ls.set("besitz", ls.get("besitz", []).map((a) => (a.id === d.astId ? { ...a, dlDone: dl.done ? [...new Set([...(a.dlDone || []), dl.date])] : (a.dlDone || []).filter((x) => x !== dl.date) } : a)));
+      lsSetLive("besitz", ls.get("besitz", []).map((a) => (a.id === d.astId ? { ...a, dlDone: dl.done ? [...new Set([...(a.dlDone || []), dl.date])] : (a.dlDone || []).filter((x) => x !== dl.date) } : a)));
       setCtVer((v) => v + 1); return;
     }
     if (!d.isContract) return saveDoc(d);
     const dl = d.deadlines[0], orig = ctDocs.find((x) => x.id === d.id)?.deadlines[0];
     if (orig && dl.date !== orig.date) { notify("Vertragsfristen bitte im Reiter „Verträge“ ändern"); setCtVer((v) => v + 1); return; }
-    ls.set("contractList", ls.get("contractList", []).map((c) => (c.id === d.ctId ? { ...c, dlDone: dl.done ? [...new Set([...(c.dlDone || []), dl.date])] : (c.dlDone || []).filter((x) => x !== dl.date) } : c)));
+    lsSetLive("contractList", ls.get("contractList", []).map((c) => (c.id === d.ctId ? { ...c, dlDone: dl.done ? [...new Set([...(c.dlDone || []), dl.date])] : (c.dlDone || []).filter((x) => x !== dl.date) } : c)));
     setCtVer((v) => v + 1);
   };
   // v0.99.53: Objekte aus „Fristen“ als Popup öffnen – der Reiter bleibt
@@ -3701,7 +3704,10 @@ function BizReport({ docs, txs = [], accounts = [], notify, setTab, editing = fa
   const bizTrips = (fb.entries || []).filter((e) => e.type === "trip" && e.purpose === "business" && inY(e.date));
   const bizKm = bizTrips.reduce((s, e) => s + Math.max(0, (+e.endKm || 0) - (+e.startKm || 0)), 0);
   const kmRate = +(fb.settings?.kmRate ?? 0.5);
-  const kmMoney = Math.min(bizKm, 30000) * kmRate;
+  // v1.5.0: die 30.000-km-Grenze gilt je Kalenderjahr (bei „Gesamt“ wurde sie vorher über alle Jahre zusammen angewendet)
+  const kmByYear = {}; for (const e of bizTrips) { const y = (e.date || "").slice(0, 4); kmByYear[y] = (kmByYear[y] || 0) + Math.max(0, (+e.endKm || 0) - (+e.startKm || 0)); }
+  const kmCapped = Object.values(kmByYear).reduce((s, k) => s + Math.min(k, 30000), 0);
+  const kmMoney = kmCapped * kmRate;
   const profit = received - expDocs - kmMoney;
   // Monate
   const months = year === "alle" ? (() => { const t = todayISO().slice(0, 7); const o = []; for (let i = 11; i >= 0; i--) o.push(addMon(t, -i)); return o; })() : Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`);
@@ -3749,7 +3755,7 @@ function BizReport({ docs, txs = [], accounts = [], notify, setTab, editing = fa
         <div className="tilehead"><b>Einnahmen-Ausgaben-Rechnung</b><small>{year === "alle" ? "gesamt" : year} · vereinfacht</small></div>
         <div className="earrow"><span>Betriebseinnahmen (bezahlte Rechnungen)</span><b className="pos">{fmtMoney(received)}</b></div>
         <div className="earrow"><span>Betriebsausgaben (Dokumente „Firma“, {bizDocs.length})</span><b className="neg">−{fmtMoney(expDocs)}</b></div>
-        <div className="earrow"><span>Kilometergeld ({bizKm.toLocaleString("de-AT")} km × {fmtMoney(kmRate)}){bizKm > 30000 ? " · max. 30.000 km" : ""}</span><b className="neg">−{fmtMoney(kmMoney)}</b></div>
+        <div className="earrow"><span>Kilometergeld ({bizKm.toLocaleString("de-AT")} km × {fmtMoney(kmRate)}){kmCapped < bizKm ? " · max. 30.000 km je Jahr" : ""}</span><b className="neg">−{fmtMoney(kmMoney)}</b></div>
         <div className="earrow total"><span>Gewinn (vor Steuern & SV)</span><b className={profit >= 0 ? "pos" : "neg"}>{fmtMoney(profit)}</b></div>
         <small className="muted">Nur eine Übersicht aus den Daten der App – keine Steuerberatung. Ausgaben zählen, wenn das Dokument als „Firma“ markiert ist.</small>
       </section></W>
@@ -3949,7 +3955,7 @@ function FbEntryWin({ init, vehicles, accounts, txs = [], docs = [], onSave, onD
           <label>km-Stand Ende<input inputMode="numeric" value={x.endKm ?? ""} onChange={(e) => set({ endKm: e.target.value })} /></label>
         </div>
         <div className="fbkmhint">{n("endKm") > n("startKm") ? <b>{kmFmt(n("endKm") - n("startKm"))}</b> : <span className="muted">Strecke wird aus den km-Ständen berechnet</span>}
-          {x.purpose === "business" && n("endKm") > n("startKm") && <span className="muted"> · Kilometergeld {fmtMoney((n("endKm") - n("startKm")) * 0.5)}</span>}</div>
+          {x.purpose === "business" && n("endKm") > n("startKm") && <span className="muted"> · Kilometergeld {fmtMoney((n("endKm") - n("startKm")) * +(ls.get("fbook", {}).settings?.kmRate ?? 0.5))}</span>}</div>
         <label>Zweck der Fahrt{x.purpose === "business" ? " (Pflicht fürs Finanzamt)" : ""}<input value={x.note || ""} placeholder="z. B. Montage bei Kunde, Materialeinkauf" onChange={(e) => set({ note: e.target.value })} /></label>
       </>) : (<>
         <div className="fbbeleg">
