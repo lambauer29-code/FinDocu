@@ -506,7 +506,7 @@ async function serveApi(req, res, name) {
     end: (t) => { res.writeHead(code, hdr); res.end(t); }
   };
   if (name === "cal") return calHandler(vreq, vres);
-  if (name === "health") return vres.status(200).json({ ok: true, nas: true, version: VERSION, key: !!env.ANTHROPIC_API_KEY, claudeKey: !!env.ANTHROPIC_API_KEY, tokenRequired: true, model: env.CLAUDE_MODEL || "claude-sonnet-5-5", tokenOk: authed, calendar: true });
+  if (name === "health") return vres.status(200).json({ ok: true, nas: true, version: VERSION, key: !!env.ANTHROPIC_API_KEY, claudeKey: !!env.ANTHROPIC_API_KEY, tokenRequired: true, model: env.CLAUDE_MODEL || "claude-sonnet-5-6", tokenOk: authed, calendar: true });
   if (!authed) return vres.status(401).json({ error: "Nicht angemeldet" });
   const h = await loadApi(name);
   if (!h) return vres.status(404).json({ error: `Funktion /api/${name} ist auf der NAS nicht vorhanden` });
