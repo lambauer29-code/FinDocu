@@ -24,19 +24,19 @@ import * as NAS from "./nas.js";
 import { bioEnabled, bioKind, bioAvailable, bioSetup, bioUnlock, bioDisable } from "./lock.js";
 import { onShortcut, nativeScan, hasNativeScan } from "./platform.js";
 import { canUpdate, appVersion, checkUpdate, installUpdate, hasDisk, native, isTauri, isMacApp, isWinApp, isIOSApp, ios, tempFiles, saveFilesToFolder } from "./platform.js";
-/* v0.99.103: Rückfragen & Eingaben. Im Browser die gewohnten Fenster; in der Mac/Windows-App eigene Dialoge –
-   dort ist das System-confirm() nicht blockierend (lieferte immer „ja“) und prompt() gar nicht verfügbar. */
+/* v0.99.103: Rückfragen & Eingaben als eigene Dialoge (in der Mac/Windows-App ist das System-confirm() nicht blockierend, prompt() gar nicht verfügbar).
+   v1.5.0: überall – auch im Browser und am iPhone/iPad – der eigene Dialog statt der Systemmeldung („fido-five.vercel.app meldet …“). */
 function uiDialog(msg, { input = false, value = "", ok = "OK", cancel = "Abbrechen" } = {}) {
   return new Promise((resolve) => {
     const prev = document.activeElement, bg = document.createElement("div"); bg.className = "uidlg-bg";
     bg.innerHTML = `<div class="uidlg" role="dialog" aria-modal="true"><div class="uidlg-msg"></div>${input ? '<input class="uidlg-in" type="text" />' : ""}<div class="uidlg-btns"><button type="button" class="btn uidlg-no"></button><button type="button" class="btn primary uidlg-ok"></button></div></div>`;
     bg.querySelector(".uidlg-msg").textContent = String(msg ?? "");
-    bg.querySelector(".uidlg-ok").textContent = ok; bg.querySelector(".uidlg-no").textContent = cancel;
+    bg.querySelector(".uidlg-ok").textContent = ok; if (cancel == null) bg.querySelector(".uidlg-no").remove(); else bg.querySelector(".uidlg-no").textContent = cancel;
     const inp = bg.querySelector(".uidlg-in"); if (inp) inp.value = value ?? "";
     const done = (v) => { removeEventListener("keydown", key, true); bg.remove(); try { prev?.focus?.(); } catch {} resolve(v); };
     const yes = () => done(input ? inp.value : true), no = () => done(input ? null : false);
     const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); no(); } else if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); yes(); } };
-    bg.querySelector(".uidlg-ok").onclick = yes; bg.querySelector(".uidlg-no").onclick = no;
+    bg.querySelector(".uidlg-ok").onclick = yes; if (cancel != null) bg.querySelector(".uidlg-no").onclick = no;
     bg.addEventListener("pointerdown", (e) => { if (e.target === bg) no(); });
     addEventListener("keydown", key, true); document.body.appendChild(bg);
     setTimeout(() => (inp ? (inp.focus(), inp.select()) : bg.querySelector(".uidlg-ok").focus()), 0);
@@ -44,8 +44,9 @@ function uiDialog(msg, { input = false, value = "", ok = "OK", cancel = "Abbrech
 }
 // v1.0.0: wo man in diesem System Rechte erteilt
 const permWhere = (what) => (isMacApp ? `in den Systemeinstellungen → Datenschutz & Sicherheit → ${what} für FinDocu erlauben` : isWinApp ? `in Windows unter Einstellungen → Datenschutz → ${what} erlauben` : "in den Browser-Einstellungen erlauben");
-const uiAsk = async (msg) => (isTauri ? uiDialog(msg) : window.confirm(msg));
-const uiPrompt = async (msg, value = "") => (isTauri ? uiDialog(msg, { input: true, value }) : window.prompt(msg, value));
+const uiAsk = async (msg, o) => uiDialog(msg, o);
+const uiPrompt = async (msg, value = "") => uiDialog(msg, { input: true, value });
+const uiAlert = (msg) => uiDialog(msg, { cancel: null });   // Hinweis mit nur „OK“ (läuft weiter, ohne zu blockieren)
 import { latestBalance, parseFile, withIds, categorize, detectRecurring, matchInvoices, portfolio, rowsToTransactions, FIELD_LABELS, counterpartyKey } from "./importers.js";
 import { Glyph } from "./icons.jsx";
 
@@ -160,14 +161,14 @@ let shareUi = null; // wird von der App gesetzt: öffnet das Ersatz-Fenster
 async function shareDocs(list) {
   if (!list.length) return;
   const files = await docFiles(list);
-  if (!files.length) return alert("Originaldatei nicht gefunden");
+  if (!files.length) return uiAlert("Originaldatei nicht gefunden");
   const title = list.length === 1 ? list[0].title : `${list.length} Dokumente`;
   if (shareUi) return shareUi({ files, title, docs: list });
   if (navigator.canShare?.({ files })) { try { await navigator.share({ files, title }); } catch {} } else downloadFiles(files);
 }
 function downloadFiles(files) {
   // v1.0.0: in der Mac/Windows-App mehrere Dateien → einmal Ordner wählen statt x „Sichern unter“-Fenster
-  if (hasDisk && files.length > 1) { saveFilesToFolder(files).catch((e) => alert("Speichern fehlgeschlagen: " + (e.message || e))); return; }
+  if (hasDisk && files.length > 1) { saveFilesToFolder(files).catch((e) => uiAlert("Speichern fehlgeschlagen: " + (e.message || e))); return; }
   files.forEach((f, i) => setTimeout(() => {
     const a = document.createElement("a"), u = URL.createObjectURL(f);
     a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
@@ -253,7 +254,7 @@ async function printImages(srcs, title = "Dokument") {
     await Promise.all([...root.querySelectorAll("img")].map((im) => (im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; }))));
     const t0 = document.title; document.title = String(title || "Dokument");
     document.documentElement.classList.add("tprinting");
-    try { await window.print(); } catch (e) { alert("Drucken nicht möglich: " + (e.message || e)); }
+    try { await window.print(); } catch (e) { uiAlert("Drucken nicht möglich: " + (e.message || e)); }
     setTimeout(() => { document.title = t0; }, 3000);
     return;  // Druckansicht bleibt bis zum nächsten Druck liegen (macOS zeigt den Dialog ohne zu warten)
   }
@@ -307,7 +308,7 @@ async function printBlobs(blobs, title = "Dokument") {
     const name = String(title || "Dokument").replace(/\.(pdf|png|jpe?g|heic|heif|webp|gif|tiff?)$/i, "").replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) + ".pdf";
     const [path] = await tempFiles([new File([out], name, { type: "application/pdf" })]);
     await (isIOSApp ? ios("print_pdf", { path, title: String(title || "Dokument") }) : native("print_pdf", { path, title: String(title || "Dokument") }));   // v1.1.0 iPhone/iPad: AirPrint
-  } catch (e) { if (isWinApp) return viaImages(); alert("Drucken nicht möglich: " + (e.message || e)); }
+  } catch (e) { if (isWinApp) return viaImages(); uiAlert("Drucken nicht möglich: " + (e.message || e)); }
 }
 async function printDoc(d, notify) {
   const b = await db.getFile(d.id);
@@ -1065,7 +1066,7 @@ function AccStyleEditor({ a, onChange, onClose, lib = [], setLib }) {
           <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={async (e) => {
             const files = [...e.target.files]; e.target.value = ""; let last = null, bad = 0; const add = [];
             for (const f of files) { try { const v = await iconFromFile(f); if (v) { last = v; add.push({ id: uid(), src: v }); } } catch { bad++; } }
-            if (!add.length) return bad && alert("Bild konnte nicht gelesen werden");
+            if (!add.length) return bad && uiAlert("Bild konnte nicht gelesen werden");
             setLib?.([...lib, ...add]); set({ iconImg: last, icon: undefined });
           }} />
         </div>
@@ -1442,7 +1443,7 @@ function CatStylePicker({ icon, color, img, onChange }) {
           <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={async (e) => {
             const files = [...e.target.files]; e.target.value = ""; let last = null, bad = 0; const add = [];
             for (const f of files) { try { const v = await iconFromFile(f); if (v) { last = v; add.push({ id: uid(), src: v }); } } catch { bad++; } }
-            if (!add.length) return bad && alert("Bild konnte nicht gelesen werden");
+            if (!add.length) return bad && uiAlert("Bild konnte nicht gelesen werden");
             setLib?.([...lib, ...add]); set({ img: last });
           }} />
         </div>
@@ -3273,7 +3274,13 @@ function AppMain() {
       </div>}
       {syncPending > 0 && <button className="syncbanner" onClick={() => location.reload()}>☁️ Neue Daten von einem anderen Gerät · <b>Aktualisieren</b></button>}
       {nas.on && nas.ro && <button className="syncbanner nasro" onClick={() => { if (nas.needsLogin) { ls.set("openSettingsSec", "backup"); setTab("settings"); } else NAS.nasCheck().then((ok) => ok ? location.reload() : notify("NAS weiterhin nicht erreichbar – ist Tailscale eingeschaltet?")); }}>🔒 {nas.needsLogin ? "Vom NAS abgemeldet" : "NAS nicht erreichbar"} – nur lesen · <b>{nas.needsLogin ? "Anmelden" : "Erneut versuchen"}</b></button>}
-      {nas.on && !nas.ro && nas.pending > 0 && <button className="syncbanner" onClick={() => location.reload()}>🗄️ Neue Daten auf der NAS · <b>Aktualisieren</b></button>}
+      {nas.on && !nas.ro && nas.pending > 0 && !nas.massDelete && <button className="syncbanner" onClick={() => location.reload()}>🗄️ Neue Daten auf der NAS · <b>Aktualisieren</b></button>}
+      {nas.on && nas.massDelete && <button className="syncbanner warn" onClick={async () => {
+        const n = nas.massDelete.n, live = nas.massDelete.live;
+        const del = await uiAsk(`Auf diesem Gerät fehlen ${n} von ${live} Einträgen, die auf der NAS noch vorhanden sind.\n\nWurden sie hier absichtlich gelöscht? Dann werden sie jetzt auch auf der NAS gelöscht (30 Tage im Server-Papierkorb).\n\nWenn nicht (z. B. Browserdaten geleert): „Von der NAS zurückholen“.`, { ok: `${n} auf der NAS löschen`, cancel: "Von der NAS zurückholen" });
+        try { if (del) { if (await uiAsk(`Wirklich ${n} Einträge auf der NAS löschen?`, { ok: "Ja, löschen", cancel: "Abbrechen" })) await NAS.nasConfirmDeletes(db); } else { await NAS.nasRejectDeletes(db); location.reload(); } }
+        catch (e) { uiAlert("Hat nicht geklappt: " + (e.message || e)); }
+      }}>⚠️ {nas.massDelete.n} Einträge fehlen auf diesem Gerät · <b>Prüfen</b></button>}
     </div>
     </IconLibCtx.Provider>
   );
@@ -3865,7 +3872,7 @@ function FbEntryWin({ init, vehicles, accounts, txs = [], docs = [], onSave, onD
   const onQr = (text) => {
     setQrOpen(false);
     const q = parseReceiptQR(text);
-    if (!q) return alert("Kein Kassenbon-QR erkannt (RKSV/TSE). Tipp: Beleg stattdessen scannen – die KI liest ihn aus.");
+    if (!q) return uiAlert("Kein Kassenbon-QR erkannt (RKSV/TSE). Tipp: Beleg stattdessen scannen – die KI liest ihn aus.");
     setX((o) => { const p = { ...o, receiptQr: q }; if (q.total != null) { if (o.type === "fuel") Object.assign(p, calc({ total: amtStr(q.total) }, p)); else p.total = amtStr(q.total); } if (q.date) p.date = pastOrToday(q.date, todayISO()); return p; });
   };
   const findNear = async () => {
@@ -3882,7 +3889,7 @@ function FbEntryWin({ init, vehicles, accounts, txs = [], docs = [], onSave, onD
   const fillPlace = async (field) => {
     setPlaceBusy(field);
     try { const j = await nearby("place"); set({ [field]: j.city && j.street ? `${j.city}, ${j.street}` : j.label || j.city }); }
-    catch (e) { alert(e.message); } finally { setPlaceBusy(""); }
+    catch (e) { uiAlert(e.message); } finally { setPlaceBusy(""); }
   };
   // passende Kontobuchungen (Ausgang, Betrag & Datum in der Nähe)
   const amt = n("total");
@@ -4045,7 +4052,7 @@ function VehicleWin({ init, onSave, onDelete, onClose }) {
           <button className="btn sm" onClick={() => fileRef.current.click()}>🖼 Bild</button>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={async (e) => {
             const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-            try { const src = await iconFromFile(f); if (!src) return; setLib((l) => [...l, { id: uid(), src }]); set({ iconImg: src, icon: undefined }); setAddOpen(false); } catch { alert("Bild konnte nicht gelesen werden"); }
+            try { const src = await iconFromFile(f); if (!src) return; setLib((l) => [...l, { id: uid(), src }]); set({ iconImg: src, icon: undefined }); setAddOpen(false); } catch { uiAlert("Bild konnte nicht gelesen werden"); }
           }} />
         </div>
       )}
@@ -4685,7 +4692,7 @@ function ExportMenu({ items, label = "⬇︎ Export", className = "chip", title 
         {items.filter(Boolean).map((it, i) => it.head ? <small key={i} className="muted exphead">{it.head}</small> : (
           <button key={i} disabled={busy || it.disabled} onClick={async (e) => {
             e.currentTarget.closest("details").open = false; setBusy(true);
-            try { await it.run(); } catch (err) { alert("Export fehlgeschlagen: " + (err.message || err)); } finally { setBusy(false); }
+            try { await it.run(); } catch (err) { uiAlert("Export fehlgeschlagen: " + (err.message || err)); } finally { setBusy(false); }
           }}>{it.label}{it.sub && <small className="muted block">{it.sub}</small>}</button>))}
       <MenuCancel /></div>
     </details>
@@ -4782,7 +4789,13 @@ async function fbPdf(v, e, year, rate) {
 }
 /* ---------- Alle Daten löschen (Backup-Bereich) ---------- */
 const WIPE_WORD = "ALLES LÖSCHEN";
+// v1.5.0: vor dem Leeren die Verbindungen trennen – sonst könnte ein gerade laufender Abgleich „alles gelöscht“ an die NAS oder die Cloud melden
+async function leaveServers({ keepCloud = false } = {}) {
+  if (NAS.nasOn()) { NAS.nasPause(true); await NAS.nasIdle().catch(() => {}); await NAS.nasDisconnect().catch(() => {}); }
+  if (!keepCloud && syncOn()) await disconnect().catch(() => {});
+}
 async function wipeAllData() {
+  await leaveServers();
   const d = await openDB();
   await new Promise((res, rej) => { const t = d.transaction(["docs", "files", "tx", "logos"], "readwrite"); ["docs", "files", "tx", "logos"].forEach((n) => t.objectStore(n).clear()); t.oncomplete = res; t.onerror = () => rej(t.error); });
   try { localStorage.clear(); } catch {}
@@ -4834,7 +4847,7 @@ function FolderWatchSettings() {
       const take = files.length && (await uiAsk(`Im Ordner „${f.name}“ liegen bereits ${files.length} Dateien${c.sub ? " (mit Unterordnern)" : ""}.\n\nOK = diese auch übernehmen (${c.mode === "auto" ? "werden eingelesen" : "kommen in die Prüfliste"})\nAbbrechen = nur neue Dateien ab jetzt`));
       if (!take) await FWX.seenAdd(files.map((x) => x.key));
       setCfg({ on: true }); setTimeout(() => fwScan({ manual: true }), 50);
-    } catch (e) { if (e.name !== "AbortError") alert("Ordner konnte nicht gewählt werden: " + e.message); } finally { setBusy(""); } };
+    } catch (e) { if (e.name !== "AbortError") uiAlert("Ordner konnte nicht gewählt werden: " + e.message); } finally { setBusy(""); } };
   const remove = async () => { if (!(await uiAsk("Überwachung beenden und Ordner entfernen? Deine Dateien im Ordner bleiben unverändert."))) return; await FWX.resetAll(); setCfg({ on: false }); FW.set({ folder: null, perm: "none", queue: [], total: null, last: null }); };
   const q = st.queue || [], allSel = q.length && sel.length === q.length;
   const take = async (items) => { setBusy("imp"); try { const n = await fwImport(items); await FWX.queueDel(items.map((x) => x.key)); setSel([]); await fwRefresh(); FW.notify?.(`${n} Datei${n !== 1 ? "en" : ""} eingelesen`); } finally { setBusy(""); } };
@@ -4896,12 +4909,12 @@ function SettingsTransfer({ notify }) {
       <button className="btn" onClick={() => { const n = exportSettings(); notify?.(`${n} Einstellungen exportiert`); }}>⬇︎ Einstellungen exportieren</button>
       <button className="btn" onClick={() => ref.current?.click()}>⬆︎ Einstellungen importieren</button>
       <input ref={ref} type="file" accept="application/json,.json" hidden onChange={async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-        try { if (!(await uiAsk("Einstellungen aus der Datei übernehmen? Deine Daten bleiben unverändert, die App wird neu geladen."))) return; const n = await importSettings(f); notify?.(`${n} Einstellungen übernommen – App wird neu geladen`); setTimeout(() => location.reload(), 900); } catch (err) { alert("Import fehlgeschlagen: " + err.message); } }} />
+        try { if (!(await uiAsk("Einstellungen aus der Datei übernehmen? Deine Daten bleiben unverändert, die App wird neu geladen."))) return; const n = await importSettings(f); notify?.(`${n} Einstellungen übernommen – App wird neu geladen`); setTimeout(() => location.reload(), 900); } catch (err) { uiAlert("Import fehlgeschlagen: " + err.message); } }} />
     </div>
   </section>);
 }
 async function wipeDataOnly({ cloud }) {
-  if (!cloud && syncOn()) await disconnect();   // nur dieses Gerät: Sync trennen, damit das Löschen nicht an die anderen Geräte geht
+  await leaveServers({ keepCloud: cloud });   // nur dieses Gerät: NAS abmelden und Sync trennen, damit das Löschen nicht an die anderen Geräte geht
   const d = await openDB();
   await new Promise((res, rej) => { const t = d.transaction(["docs", "files", "tx", "logos"], "readwrite"); ["docs", "files", "tx", "logos"].forEach((n) => t.objectStore(n).clear()); t.oncomplete = res; t.onerror = () => rej(t.error); });
   try { await abRun("readwrite", (st) => st.clear()); } catch {}   // automatische Sicherungen enthalten die Daten ebenfalls
@@ -4935,6 +4948,7 @@ function WipeAll({ docs, txs }) {
             <li>alle Einstellungen, Firmendaten{data ? " & Rechnungsdesign" : ""}, App-Token und das App-Passwort</li>
             {data && <li>die automatischen Sicherungen auf diesem Gerät</li>}
           </ul>
+          {NAS.nasOn() && <p className="small">🗄️ <b>Die Daten auf deiner NAS bleiben erhalten.</b> Dieses Gerät wird nur von der NAS abgemeldet und geleert. Nach dem erneuten Verbinden sind alle Daten wieder da.</p>}
           {data && <p className="small">✓ Bleibt erhalten: Darstellung und Design (Stil, hell/dunkel, Farben, Icons, Ansichten, Startseiten-Kacheln) sowie Schrift- und Button-Größen.</p>}
           {data && sync && <label className="check"><input type="checkbox" checked={cloud} onChange={(e) => setCloud(e.target.checked)} /> Auch in der Cloud und auf allen verbundenen Geräten löschen <small className="muted block">{cloud ? "Das Löschen wird beim nächsten Sync an alle Geräte weitergegeben." : "Aus: die Synchronisierung wird auf diesem Gerät getrennt, damit die anderen Geräte ihre Daten behalten."}</small></label>}
           <p className="small">Erstelle vorher ein <b>Backup</b> (oben), wenn du die Daten noch brauchst.{data && sync ? "" : " Daten auf anderen Geräten und deine Dateien in Vercel/GitHub bleiben unberührt."}</p>
@@ -6268,7 +6282,7 @@ const isDocFile = (x) => !x.name.startsWith(".") && (/^image\/|pdf$/i.test(x.typ
 function DropField({ onFiles, onHide, busy, title = "Dateien oder Ordner hierher ziehen", what = "PDF & Fotos", isOk = isDocFile, accept = "application/pdf,image/*", emptyMsg = "Keine PDFs oder Fotos gefunden." }) {
   const [over, setOver] = useState(false);
   const ref = useRef(null), dirRef = useRef(null);
-  const take = (fl) => { const all = [...(fl || [])]; const f = all.filter((x) => !x.name.startsWith(".") && isOk(x)); if (f.length) onFiles(f); else if (all.length) alert(emptyMsg); };
+  const take = (fl) => { const all = [...(fl || [])]; const f = all.filter((x) => !x.name.startsWith(".") && isOk(x)); if (f.length) onFiles(f); else if (all.length) uiAlert(emptyMsg); };
   return (
     <div className={"docdrop" + (over ? " over" : "")} role="button" tabIndex={0} onClick={() => ref.current?.click()}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setOver(true); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }}
@@ -7345,7 +7359,7 @@ function MonthCalendar({ items, onOpen, saveDoc, docs }) {
   const addMonth = (isoD, n) => { const d = new Date(isoD + "T12:00:00"), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return iso(d); };
   const moveSel = (how, label) => {
     const list = selItems.filter(([, doc]) => !doc.isVirt), skip = selItems.length - list.length;
-    if (!list.length) return alert("Diese Fristen ergeben sich automatisch und lassen sich nicht verschieben.");
+    if (!list.length) return uiAlert("Diese Fristen ergeben sich automatisch und lassen sich nicht verschieben.");
     const base = (x) => (x.date < today ? today : x.date);   // überfällige ab heute
     applyTo(list, (x) => ({ ...x, date: typeof how === "string" ? how : how(base(x)) }), `${list.length} verschoben ${label}` + (skip ? ` · ${skip} automatische übersprungen` : ""));
   };
@@ -8857,10 +8871,10 @@ function TxSheet({ onSwitch, scanReceiptFor, receiptFor, t, txs = [], categories
   const onQr = (text) => {
     setQrOpen(false);
     const q = parseReceiptQR(text);
-    if (!q) return alert("Kein Kassenbon-QR erkannt (RKSV/TSE). Tipp: Beleg stattdessen scannen – die KI liest ihn aus.");
+    if (!q) return uiAlert("Kein Kassenbon-QR erkannt (RKSV/TSE). Tipp: Beleg stattdessen scannen – die KI liest ihn aus.");
     const diff = q.total != null && Math.abs(Math.abs(t.amount) - q.total) > 0.01;
     save({ ...t, receiptQr: q });
-    if (diff) alert(`QR-Code gespeichert.\nAchtung: Kassenbon ${fmtMoney(q.total)} ≠ Buchung ${fmtMoney(Math.abs(t.amount))}`);
+    if (diff) uiAlert(`QR-Code gespeichert.\nAchtung: Kassenbon ${fmtMoney(q.total)} ≠ Buchung ${fmtMoney(Math.abs(t.amount))}`);
   };
   const withOrig = (n) => ({ ...n, orig: t.orig || { category: t.category, counterparty: t.counterparty, purpose: t.purpose, date: t.date, amount: t.amount, accountId: t.accountId } });
   const save = (n, applyRule = false) => updateTx(n, applyRule);
@@ -8947,7 +8961,7 @@ function TxSheet({ onSwitch, scanReceiptFor, receiptFor, t, txs = [], categories
             {ICO && <button className="link" onClick={() => { setCpIcon(key, null); bump((n) => n + 1); setIcoOpen(false); }}>{LOGOS[key] ? "Logo statt Emoji" : "Standard-Symbol"}</button>}</div>
           <div className="row">
             <button className="btn sm" disabled={logoBusy} onClick={async () => { setLogoBusy(true); const r = await fetchLogos([{ key, name: t.counterparty || title, purpose: t.purpose }]); setLogoBusy(false);
-              if (r.err) alert("Logo konnte nicht geladen werden: " + r.err); else if (!r.found) alert(`Für „${t.counterparty || title}“ wurde kein Firmenlogo gefunden.`); else { setCpIcon(key, null); bump((n) => n + 1); setIcoOpen(false); } }}>
+              if (r.err) uiAlert("Logo konnte nicht geladen werden: " + r.err); else if (!r.found) uiAlert(`Für „${t.counterparty || title}“ wurde kein Firmenlogo gefunden.`); else { setCpIcon(key, null); bump((n) => n + 1); setIcoOpen(false); } }}>
               {logoBusy ? "Suche …" : "✨ Firmenlogo suchen (KI)"}</button>
             {LOGOS[key] && <button className="link red" onClick={async () => { await setLogo(key, null); bump((n) => n + 1); }}>Logo entfernen</button>}
           </div>
@@ -11754,7 +11768,7 @@ function Scanner({ onDone, onClose, initial = null }) {
       ? new File([pages[0].blob], `Scan_${stamp}.jpg`, { type: "image/jpeg" })
       : new File([await pagesToPdf(pages.map((p) => p.blob))], `Scan_${stamp}.pdf`, { type: "application/pdf" });
     onDone(file, { cash });
-    } catch (e) { alert("Speichern fehlgeschlagen: " + e.message); setBusy(""); }
+    } catch (e) { uiAlert("Speichern fehlgeschlagen: " + e.message); setBusy(""); }
   }
 
   return (
@@ -12742,7 +12756,7 @@ function useAppUpdate() {
     updSubs.add(setSt); updStart();
     return () => updSubs.delete(setSt);
   }, []);
-  const install = async () => { if (!updState.update) return; try { setUpd({ pct: 0 }); await installUpdate(updState.update, (p) => setUpd({ pct: p ?? 0 })); } catch (e) { setUpd({ pct: null, err: "Update fehlgeschlagen: " + (e.message || e) }); alert("Update fehlgeschlagen: " + (e.message || e)); } };
+  const install = async () => { if (!updState.update) return; try { setUpd({ pct: 0 }); await installUpdate(updState.update, (p) => setUpd({ pct: p ?? 0 })); } catch (e) { setUpd({ pct: null, err: "Update fehlgeschlagen: " + (e.message || e) }); uiAlert("Update fehlgeschlagen: " + (e.message || e)); } };
   return { ...st, install, later: () => setUpd({ dismissed: true }) };
 }
 function AppUpdateCard() {
@@ -12796,9 +12810,14 @@ function useSyncAgent() {
 }
 /* ---------- v1.2.0: eigener Server auf der NAS – Hintergrund ---------- */
 function useNasAgent(notify) {
-  const [st, setSt] = useState(() => ({ on: NAS.nasOn(), ro: NAS.nasReadOnly(), pending: NAS.nasCfg().pending || 0, err: NAS.nasCfg().lastError || "", needsLogin: !!NAS.nasCfg().needsLogin }));
+  const [st, setSt] = useState(() => ({ on: NAS.nasOn(), ro: NAS.nasReadOnly(), pending: NAS.nasCfg().pending || 0, err: NAS.nasCfg().lastError || "", needsLogin: !!NAS.nasCfg().needsLogin, massDelete: NAS.nasCfg().massDelete || null }));
   useEffect(() => {
-    const upd = () => { const c = NAS.nasCfg(); setSt({ on: NAS.nasOn(), ro: NAS.nasReadOnly(), pending: c.pending || 0, err: c.lastError || "", needsLogin: !!c.needsLogin }); };
+    const upd = () => { const c = NAS.nasCfg(); setSt({ on: NAS.nasOn(), ro: NAS.nasReadOnly(), pending: c.pending || 0, err: c.lastError || "", needsLogin: !!c.needsLogin, massDelete: c.massDelete || null }); };
+    // v1.5.0: der Server hat einen veralteten Schreibzugriff abgelehnt → sein Stand ist schon übernommen, die App muss ihn nur neu einlesen
+    const conflict = () => { notify?.("Auf einem anderen Gerät wurde inzwischen etwas geändert – FinDocu lädt den neuen Stand …"); setTimeout(() => location.reload(), 2200); };
+    addEventListener("findocu-nas-conflict", conflict);
+    // neue Daten anderer Geräte: sobald nichts offen ist und nicht getippt wird, von selbst neu laden (vorher nur beim Zurückkehren in die App)
+    const idleReload = () => (NAS.nasCfg().pending || 0) > 0 && !NAS.nasCfg().massDelete && !ACT.nasDirty && Date.now() - ACT.lastInput > 8000 && !document.querySelector(".win, .modal, .sheet, .uidlg-bg") && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     const blocked = () => notify?.(NAS.nasCfg().needsLogin ? "Vom NAS abgemeldet – nur lesen. Bitte unter Einstellungen → Backup neu anmelden." : "NAS nicht erreichbar – nur lesen. Änderungen werden nicht gespeichert.");
     addEventListener("findocu-nas", upd); addEventListener("findocu-nas-blocked", blocked);
     let dead = false, busy = false, lastPush = 0;
@@ -12807,7 +12826,7 @@ function useNasAgent(notify) {
       busy = true;
       try {
         if (NAS.nasReadOnly()) { if (Date.now() - (tick.lastCheck || 0) > 20000) { tick.lastCheck = Date.now(); if (await NAS.nasCheck()) { ACT.nasDirty = true; } } }
-        else if (ACT.nasDirty ? Date.now() - ACT.lastInput > 1200 : Date.now() - lastPush > 60e3) {
+        else if (ACT.nasDirty ? Date.now() - ACT.lastInput > 1200 : Date.now() - lastPush > 25e3) {
           ACT.nasDirty = false; lastPush = Date.now();
           await NAS.nasPush(db);
           // Eingangsordner auf der NAS – nur, wenn gerade nichts offen ist (Import öffnet ggf. Fenster)
@@ -12815,6 +12834,7 @@ function useNasAgent(notify) {
         }
       } catch (e) { if (!e.offline) { ACT.nasDirty = true; console.warn("NAS:", e.message); } }
       finally { busy = false; upd(); }
+      if (!dead && !document.hidden && idleReload()) location.reload();
     };
     const iv = setInterval(tick, 1500);
     const vis = async () => {
@@ -12823,7 +12843,7 @@ function useNasAgent(notify) {
       if ((NAS.nasCfg().pending || 0) > 0 && !ACT.nasDirty && !document.querySelector(".win, .modal, .sheet") && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) location.reload();
     };
     document.addEventListener("visibilitychange", vis);
-    return () => { dead = true; clearInterval(iv); document.removeEventListener("visibilitychange", vis); removeEventListener("findocu-nas", upd); removeEventListener("findocu-nas-blocked", blocked); };
+    return () => { dead = true; clearInterval(iv); document.removeEventListener("visibilitychange", vis); removeEventListener("findocu-nas", upd); removeEventListener("findocu-nas-blocked", blocked); removeEventListener("findocu-nas-conflict", conflict); };
   }, []);
   return st;
 }
@@ -12871,10 +12891,17 @@ function NasSettings({ notify }) {
     try { await NAS.nasFirstSync(db, how, setBusy); setBusy("Fertig – lade neu …"); setTimeout(() => location.reload(), 600); }
     catch (e) { setErr(e.message); setBusy(""); }
   };
-  const disconnect = async () => { if (!(await uiAsk("Vom NAS abmelden? Die Daten bleiben auf der NAS und auf diesem Gerät (als letzter Stand)."))) return; await NAS.nasDisconnect(); setFirst(null); setDevs(null); setSrv(null); notify("Vom NAS abgemeldet"); };
+  const disconnect = async () => { if (!(await uiAsk("Von der NAS abmelden?\n\nAlle Daten bleiben auf der NAS. Auf diesem Gerät bleiben die Angaben als letzter Stand – die Dateien (PDFs, Fotos) aber nicht, die liegen nur auf der NAS.", { ok: "Abmelden" }))) return; await NAS.nasDisconnect(); setFirst(null); setDevs(null); setSrv(null); notify("Vom NAS abgemeldet"); };
   const removeDev = async (d) => { if (!(await uiAsk(`„${d.name}“ vom NAS abmelden?`))) return; try { await NAS.nasRemoveDevice(d.id); loadInfo(); } catch (e) { setErr(e.message); } };
   const exportNow = async () => { setBusy("Export läuft …"); try { const r = await NAS.nasRunExport(); notify("Export fertig: " + r.folder); loadInfo(); } catch (e) { setErr(e.message); } finally { setBusy(""); } };
   const ro = on && NAS.nasReadOnly();
+  // v1.5.0: Server-Papierkorb
+  const [trash, setTrash] = useState(null);
+  const hasTrash = (srv?.features || []).includes("trash");
+  const loadTrash = async () => { try { setTrash(await NAS.nasTrash()); } catch (e) { setErr(e.message); } };
+  const restore = async (body, label) => { if (!(await uiAsk(`${label} wiederherstellen?`, { ok: "Wiederherstellen" }))) return; setBusy("Stelle wieder her …");
+    try { const r = await NAS.nasTrashRestore(body); notify(`${r.restored} Einträge wiederhergestellt – lade neu …`); await NAS.nasPull(db, {}); setTimeout(() => location.reload(), 700); } catch (e) { setErr(e.message); setBusy(""); } };
+  const trashKind = (c) => ({ docs: "Dokument", tx: "Buchung", "ls:invoices": "Rechnung", "ls:customers": "Kontakt", "ls:kassaEntries": "Kassabuch", "ls:contractList": "Vertrag", "ls:besitz": "Besitz", "ls:articles": "Artikel" }[c] || c.replace(/^ls:/, ""));
   return (
     <section className="bkcard nascard">
       <h4>🗄️ Eigener Server (NAS)</h4>
@@ -12902,10 +12929,22 @@ function NasSettings({ notify }) {
         {cfg.lastSync && <small className="muted block">Zuletzt gespeichert: {new Date(cfg.lastSync).toLocaleString("de-AT")}{srv?.lastExport ? ` · Letzter Export: ${new Date(srv.lastExport).toLocaleString("de-AT")}` : ""}</small>}
         {cfg.needsLogin && <>
           <label>Server-Passwort<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></label>
-          <div className="actions"><button className="btn primary" disabled={!pw || !!busy} onClick={async () => { setBusy("Melde an …"); try { await NAS.nasConnect(cfg.url, pw, cfg.deviceName, {}); setPw(""); await NAS.nasFirstSync(db, "upload", setBusy); location.reload(); } catch (e) { setErr(e.message); setBusy(""); } }}>Neu anmelden</button></div>
+          <div className="actions"><button className="btn primary" disabled={!pw || !!busy} onClick={async () => { setBusy("Melde an …"); try { const kept = !!NAS.nasCfg().ready; await NAS.nasConnect(cfg.url, pw, cfg.deviceName, { keep: true }); setPw("");
+            // v1.5.0: nach dem Neu-Anmelden nur die eigenen Änderungen senden (der Server lehnt Veraltetes ab), dann den Stand der NAS laden
+            if (kept && NAS.nasCfg().seq) { setBusy("Gleiche mit der NAS ab …"); await NAS.nasPush(db, { onStep: setBusy }); await NAS.nasPull(db, { onStep: setBusy }); } else await NAS.nasFirstSync(db, "take", setBusy);
+            location.reload(); } catch (e) { setErr(e.message); setBusy(""); } }}>Neu anmelden</button></div>
         </>}
         {devs && <details className="nasdevs"><summary>Angemeldete Geräte ({devs.devices.length})</summary>
           <ul className="plain">{devs.devices.map((d) => <li key={d.id}><span>{d.name}{d.id === devs.me ? " (dieses Gerät)" : ""}</span> <small className="muted">zuletzt {d.seen ? new Date(d.seen).toLocaleString("de-AT") : "–"}</small> {d.id !== devs.me && <button className="btn small" onClick={() => removeDev(d)}>Abmelden</button>}</li>)}</ul>
+        </details>}
+        {srv && !hasTrash && <p className="small warnc">⚠️ Der Server auf der NAS ist älter als diese App (Version {srv.version}). Für Versionsprüfung, Server-Papierkorb und Nummern vom Server bitte den Server aktualisieren (Anleitung: <code>nas-server/ANLEITUNG.md</code>, Abschnitt „Aktualisieren“).</p>}
+        {hasTrash && !ro && <details className="nasdevs" onToggle={(e) => { if (e.currentTarget.open && !trash) loadTrash(); }}><summary>Server-Papierkorb</summary>
+          <p className="muted small">Was gelöscht wird, bleibt auf der NAS noch {trash?.days || 30} Tage wiederherstellbar – auch die Dateien (Ordner <code>_Papierkorb</code>).</p>
+          {!trash ? <p className="small">⏳ Lade …</p> : !trash.records.length ? <p className="small muted">Der Papierkorb ist leer.</p> : <>
+            <div className="actions"><button className="btn small" disabled={!!busy} onClick={() => restore({ since: new Date(Date.now() - 864e5).toISOString() }, "Alles, was in den letzten 24 Stunden gelöscht wurde,")}>Letzte 24 Stunden wiederherstellen</button><button className="btn small" disabled={!!busy} onClick={loadTrash}>Aktualisieren</button></div>
+            <ul className="plain nastrash">{trash.records.slice(0, 200).map((r) => <li key={r.c + r.i}><span className="one"><small className="muted">{trashKind(r.c)}</small> {r.title || r.i}{r.file ? " 📎" : ""}</span> <small className="muted">{r.at ? new Date(r.at).toLocaleString("de-AT") : ""}</small> <button className="btn small" disabled={!!busy} onClick={() => restore({ items: [{ c: r.c, i: r.i }] }, `„${r.title || r.i}“`)}>Zurückholen</button></li>)}</ul>
+            {trash.total > 200 && <small className="muted block">… und {trash.total - 200} weitere</small>}
+          </>}
         </details>}
         <div className="actions">
           {!ro && <button className="btn" disabled={!!busy} onClick={exportNow}>Export jetzt erstellen</button>}
@@ -13092,7 +13131,7 @@ function DiskBackupCard({ notify, onRestore, ver }) {
   const [dir, setDir] = useState(ls.get("bkDiskDir", "")), [list, setList] = useState(null), [busy, setBusy] = useState(""), [v, setV] = useState(0);
   const load = async () => { try { const d = await dkDir(); setDir(d); setList(await native("bk_list", { dir: d })); } catch (e) { setList([]); } };
   useEffect(() => { load(); }, [ver, v]);
-  const pick = async () => { try { const { open } = await import("@tauri-apps/plugin-dialog"); const p = await open({ directory: true, defaultPath: dir || undefined, title: "Ordner für FinDocu-Backups" }); if (!p || Array.isArray(p)) return; ls.set("bkDiskDir", p); localStorage.removeItem("bkDiskLast"); setV((x) => x + 1); notify("Backup-Ordner geändert – das nächste Backup landet dort"); } catch (e) { alert(e.message || e); } };
+  const pick = async () => { try { const { open } = await import("@tauri-apps/plugin-dialog"); const p = await open({ directory: true, defaultPath: dir || undefined, title: "Ordner für FinDocu-Backups" }); if (!p || Array.isArray(p)) return; ls.set("bkDiskDir", p); localStorage.removeItem("bkDiskLast"); setV((x) => x + 1); notify("Backup-Ordner geändert – das nächste Backup landet dort"); } catch (e) { uiAlert(e.message || e); } };
   const now = async () => { setBusy("now"); try { await createAutoBackup("manuell"); setV((x) => x + 1); notify("Backup auf der Festplatte gespeichert"); } catch (e) { notify("Sicherung fehlgeschlagen: " + (e.message || e)); } finally { setBusy(""); } };
   const restore = async (f) => { if (!(await uiAsk(`Stand vom ${fmtStamp(new Date(f.mtime).toISOString())} wiederherstellen?\nAktuelle Daten werden mit diesem Stand überschrieben.`))) return; setBusy(f.name);
     try { await createAutoBackup("manuell").catch(() => {}); const txt = await native("bk_read", { dir, name: f.name }); onRestore(new File([txt], f.name, { type: "application/json" })); } catch (e) { notify("Wiederherstellen fehlgeschlagen: " + (e.message || e)); } finally { setBusy(""); } };
@@ -13102,7 +13141,7 @@ function DiskBackupCard({ notify, onRestore, ver }) {
     <label className="switchrow"><span><b>Auto-Backups auch als Datei speichern</b></span><input type="checkbox" className="switch" checked={!!c.on} onChange={(e) => setCfg({ on: e.target.checked })} /></label>
     {c.on && <>
       <div className="fwfolder"><span className="fwico">📁</span><div className="grow" style={{ minWidth: 0 }}><b className="block one" title={dir}>{dir ? dir.split(/[\\/]/).filter(Boolean).slice(-2).join(" › ") : "…"}</b><small className="muted block one" title={dir}>{dir}</small></div>
-        <button className="btn sm" onClick={() => native("bk_reveal", { dir }).catch((e) => alert(e))}>{/Win/i.test(navigator.userAgent) ? "Im Explorer zeigen" : "Im Finder zeigen"}</button><button className="btn sm" onClick={pick}>Ändern …</button></div>
+        <button className="btn sm" onClick={() => native("bk_reveal", { dir }).catch((e) => uiAlert(e))}>{/Win/i.test(navigator.userAgent) ? "Im Explorer zeigen" : "Im Finder zeigen"}</button><button className="btn sm" onClick={pick}>Ändern …</button></div>
       <label className="switchrow"><span><b>Original-Dateien mitsichern</b><small className="muted block">PDFs und Fotos – vollständiges Backup, braucht mehr Platz</small></span><input type="checkbox" className="switch" checked={!!c.files} onChange={(e) => setCfg({ files: e.target.checked })} /></label>
       <label className="fwevery">Aufheben<PSelect value={String(c.keep)} onChange={(e) => setCfg({ keep: +e.target.value })}>{[3, 5, 10, 20, 30].map((n) => <option key={n} value={String(n)}>die letzten {n}</option>)}</PSelect></label>
       <p className="muted small bkline">Gespeichert wird im Takt der automatischen Backups (oben) – nur wenn sich etwas geändert hat. Letztes: <b>{fmtStamp(ls.get("bkDiskLast", ""))}</b></p>
@@ -13111,7 +13150,7 @@ function DiskBackupCard({ notify, onRestore, ver }) {
       {list && list.length > 0 && <div className="fwqueue">{list.map((f) => (<div key={f.name} className="fwqrow" style={{ cursor: "default" }}>
         <span className="fwqn one"><b>{fmtStamp(new Date(f.mtime).toISOString())}</b><small className="muted block">{/manuell/.test(f.name) ? "manuell" : "automatisch"} · {fmtSize(f.size)}</small></span>
         <button className="btn sm" disabled={!!busy} onClick={() => restore(f)}>{busy === f.name ? "…" : "Wiederherstellen"}</button>
-        <button className="iconbtn" title="Löschen" aria-label="Löschen" onClick={async () => { if (!(await uiAsk("Diese Sicherung von der Festplatte löschen?"))) return; await native("bk_delete", { dir, name: f.name }).catch((e) => alert(e)); setV((x) => x + 1); }}>🗑</button></div>))}</div>}
+        <button className="iconbtn" title="Löschen" aria-label="Löschen" onClick={async () => { if (!(await uiAsk("Diese Sicherung von der Festplatte löschen?"))) return; await native("bk_delete", { dir, name: f.name }).catch((e) => uiAlert(e)); setV((x) => x + 1); }}>🗑</button></div>))}</div>}
       {list && !list.length && <p className="muted small">Noch keine Sicherung in diesem Ordner.</p>}
       <p className="muted small">Die Dateien sind <b>nicht verschlüsselt</b> – wähle einen Ordner auf deinem Mac oder in deiner eigenen Cloud (z. B. iCloud Drive, dann liegt die Sicherung auch außerhalb des Macs). Für Weitergabe nutze das verschlüsselte Backup.</p>
     </>}
@@ -13562,6 +13601,14 @@ const STATE_UI = {
   storniert: ["Storniert", "st-void"], angenommen: ["Angenommen", "st-paid"], abgelehnt: ["Abgelehnt", "st-void"],
 };
 const REMIND = ["Zahlungserinnerung", "1. Mahnung", "2. Mahnung", "Letzte Mahnung"];
+// v1.5.0: fortlaufende Nummern kommen bei NAS-Betrieb vom Server – zwei Geräte bekommen so nie dieselbe Nummer. Ohne NAS zählt die App wie bisher selbst.
+// localNext = die Nummer, die nach dem Stand dieses Geräts als nächste käme. Wirft, wenn die NAS gerade nicht erreichbar ist.
+async function serverNo(key, localNext) {
+  if (!NAS.nasOn()) return localNext;
+  const n = await NAS.nasCounter(key, localNext - 1);
+  return n == null ? localNext : n;
+}
+const NO_NAS_MSG = "Die fortlaufende Nummer vergibt deine NAS – sie ist gerade nicht erreichbar. Bitte später noch einmal versuchen.";
 function nextInvNumber(list, kind, co, date) {
   const pre = (kind === "angebot" ? co.prefixA || "AN" : co.prefixR || "RE") + "-" + (date || todayISO()).slice(0, 4) + "-";
   const max = list.filter((x) => (x.number || "").startsWith(pre)).reduce((m, x) => Math.max(m, parseInt(x.number.slice(pre.length), 10) || 0), 0);
@@ -14119,7 +14166,7 @@ function CompanyFields({ v, setV }) {
         {v.logo && <button className="link red" onClick={() => setV({ ...v, logo: "" })}>Entfernen</button>}
         <input ref={logoRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/heic" hidden onChange={async (e) => {
           const file = e.target.files[0]; e.target.value = ""; if (!file) return;
-          const logo = await readLogoFile(file).catch(() => null); if (!logo) return alert("Bild konnte nicht gelesen werden");
+          const logo = await readLogoFile(file).catch(() => null); if (!logo) return uiAlert("Bild konnte nicht gelesen werden");
           setV({ ...v, logo });
         }} />
       </div>
@@ -14636,12 +14683,13 @@ function InvoicesPage({ me, txs = [], notify, onArchive, setTab, req = 0, book }
       notify?.(`Wiederkehrend: nächster Entwurf am ${fmtDate(t.next)}`);
     }
   };
-  const finalize = (inv) => {
+  const finalize = async (inv) => {
     const accId = inv.prePaid ? (inv.prePaidAccount ?? (ls.get("payAccount", "") || book?.accounts.find((x) => x.kind === "bank")?.id || "")) : "";
-    finalizeList(inv);
+    const number = await finalizeList(inv); if (!number) return;
     if (accId && book && inv.kind === "rechnung" && book.accounts.some((a) => a.id === accId)) {
       setTimeout(async () => {
-        const cur = ls.get("invoices", []).find((x) => x.id === inv.id) || inv;
+        // v1.5.0: Nummer wird direkt weitergereicht (vorher aus dem gespeicherten Stand gelesen – auf langsamen Geräten noch ohne Nummer)
+        const cur = { ...inv, ...(ls.get("invoices", []).find((x) => x.id === inv.id) || {}), number };
         ls.set("payAccount", accId);
         if (cur.prePaidTx === "pick") return;
         if (cur.prePaidTx) {
@@ -14654,11 +14702,15 @@ function InvoicesPage({ me, txs = [], notify, onArchive, setTab, req = 0, book }
       }, 50);
     }
   };
-  const finalizeList = (inv) => setList((l) => {
-    const number = nextInvNumber(l, inv.kind, co, inv.date);
+  const finalizeList = async (inv) => {
+    const known = [...list, ...ls.get("invoices", [])];
+    const local = nextInvNumber(known, inv.kind, co, inv.date), pre = local.slice(0, local.lastIndexOf("-") + 1);
+    let n; try { n = await serverNo("inv:" + pre, parseInt(local.slice(pre.length), 10) || 1); } catch { uiAlert(NO_NAS_MSG + "\nDie Rechnung bleibt als Entwurf gespeichert."); return null; }
+    const number = pre + String(n).padStart(3, "0");
+    setList((l) => l.map((x) => (x.id === inv.id ? { ...x, number, status: x.prePaid && x.kind === "rechnung" ? "bezahlt" : "offen", paidAt: x.prePaid ? x.paidAt || x.date : x.paidAt, issuedAt: new Date().toISOString() } : x)));
     notify?.(`${inv.kind === "angebot" ? "Angebot" : "Rechnung"} ${number} ausgestellt`);
-    return l.map((x) => (x.id === inv.id ? { ...x, number, status: x.prePaid && x.kind === "rechnung" ? "bezahlt" : "offen", paidAt: x.prePaid ? x.paidAt || x.date : x.paidAt, issuedAt: new Date().toISOString() } : x));
-  });
+    return number;
+  };
   const patch = (id, p) => setList((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)));
   const toInvoice = (a) => { patch(a.id, { status: "angenommen" }); setEdit({ ...a, id: uid(), kind: "rechnung", status: "entwurf", number: "", date: todayISO(), serviceFrom: todayISO(), fromOffer: a.number, intro: undefined, dueDays: co.dueDays, reminders: [] }); };
   const copyAsNew = (x) => setEdit({ ...x, id: uid(), status: "entwurf", number: "", date: todayISO(), reminders: [], paidAt: null, fromOffer: null });
@@ -15270,15 +15322,15 @@ function renderLogo(src, zoom = 100, bg = "weiss") {
 function ContactLogo({ c, set }) {
   const [busy, setBusy] = useState(""), ref = useRef(null);
   const z = c.logoZoom || 100, bg = c.logoBg || "weiss";
-  const apply = async (orig, zz = z, bb = bg) => { const img = await renderLogo(orig, zz, bb); if (img) set({ logo: img, logoOrig: orig, logoZoom: zz, logoBg: bb }); else alert("Bild konnte nicht gelesen werden"); };
-  const fromFile = async (f) => { if (!f) return; setBusy("Logo wird gelesen …"); try { const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); }); const orig = await shrinkLogo(url, 400); if (orig) await apply(orig, 100, bg); else alert("Bild konnte nicht gelesen werden"); } finally { setBusy(""); } };
+  const apply = async (orig, zz = z, bb = bg) => { const img = await renderLogo(orig, zz, bb); if (img) set({ logo: img, logoOrig: orig, logoZoom: zz, logoBg: bb }); else uiAlert("Bild konnte nicht gelesen werden"); };
+  const fromFile = async (f) => { if (!f) return; setBusy("Logo wird gelesen …"); try { const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); }); const orig = await shrinkLogo(url, 400); if (orig) await apply(orig, 100, bg); else uiAlert("Bild konnte nicht gelesen werden"); } finally { setBusy(""); } };
   const tune = (zz, bb) => { const orig = c.logoOrig || c.logo; if (orig) apply(orig, zz, bb); };
-  const fromWeb = async () => { if (!c.name?.trim()) return alert("Bitte zuerst den Namen eintragen."); setBusy("Logo wird auf der Website gesucht …");
+  const fromWeb = async () => { if (!c.name?.trim()) return uiAlert("Bitte zuerst den Namen eintragen."); setBusy("Logo wird auf der Website gesucht …");
     try { const r = await fetch("/api/logo", { method: "POST", headers: { "content-type": "application/json", "x-app-token": ls.get("appToken", "") }, body: JSON.stringify({ items: [{ key: c.id || "k", name: c.name, purpose: [c.web, c.email && c.email.split("@")[1]].filter(Boolean).join(" ") }] }) });
       const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
-      const x = (j.results || [])[0], orig = x?.logo && await shrinkLogo(x.logo, 400); if (orig) await apply(orig, 100, bg); else alert("Kein Logo gefunden – du kannst eines hochladen."); }
-    catch (e) { alert("Logo-Suche nicht möglich: " + e.message); } finally { setBusy(""); } };
-  const fromClip = async () => { try { for (const it of await navigator.clipboard.read()) { const t = it.types.find((x) => x.startsWith("image/")); if (t) return fromFile(await it.getType(t)); } alert("In der Zwischenablage ist kein Bild."); } catch { alert("Zwischenablage nicht lesbar – Bild bitte als Datei hochladen."); } };
+      const x = (j.results || [])[0], orig = x?.logo && await shrinkLogo(x.logo, 400); if (orig) await apply(orig, 100, bg); else uiAlert("Kein Logo gefunden – du kannst eines hochladen."); }
+    catch (e) { uiAlert("Logo-Suche nicht möglich: " + e.message); } finally { setBusy(""); } };
+  const fromClip = async () => { try { for (const it of await navigator.clipboard.read()) { const t = it.types.find((x) => x.startsWith("image/")); if (t) return fromFile(await it.getType(t)); } uiAlert("In der Zwischenablage ist kein Bild."); } catch { uiAlert("Zwischenablage nicht lesbar – Bild bitte als Datei hochladen."); } };
   return (<div className="ctlogo" onPaste={(e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); fromFile(f); } }}
     onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); fromFile(f); } }}>
     <span className={"ctlogoprev" + (c.logo ? " has" : "")}>{c.logo ? <img src={c.logo} alt="Logo" /> : (c.name || "?").trim().slice(0, 1).toUpperCase()}</span>
@@ -15453,7 +15505,7 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
     let all = [];
     for (const [i, f] of files.entries()) { setBusy({ title: `Kontaktdatei ${i + 1} von ${files.length} wird gelesen …`, sub: f.name, done: i, total: files.length, n: files.length - i }); all = all.concat(parseVcf(await f.text())); }
     setBusy(null);
-    if (!all.length) return alert("Keine Kontakte in den Dateien gefunden.");
+    if (!all.length) return uiAlert("Keine Kontakte in den Dateien gefunden.");
     setPicked(all.map((c) => ({ ...c, on: true })));
   };
   const [list, setList] = useLsState("customers", []);
@@ -15475,7 +15527,7 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
   useEffect(() => { if (ls.get("pendingContactSources", null)) { ls.set("pendingContactSources", null); setSources(true); } }, [req]);
   useEffect(() => {   // Rückkehr von der Anmeldung (Outlook/Google) per Umleitung oder Deep-Link → Kontakte gleich laden
     const go = () => { const id = localStorage.getItem("ctNext"); if (!id) return; localStorage.removeItem("ctNext");
-      readCloudContacts(id, { login: false }).then((l) => (l.length ? setPicked(l.map((c) => ({ ...c, on: true }))) : alert("Keine Kontakte gefunden."))).catch((e) => alert(e.message)); };
+      readCloudContacts(id, { login: false }).then((l) => (l.length ? setPicked(l.map((c) => ({ ...c, on: true }))) : uiAlert("Keine Kontakte gefunden."))).catch((e) => uiAlert(e.message)); };
     go(); addEventListener("findocu-contacts", go); return () => removeEventListener("findocu-contacts", go);
   }, [req]);
   const [invoices, setInvoices] = useLsState("invoices", []);
@@ -15508,7 +15560,7 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
           { label: "🖨️ PDF (Kontaktliste)", sub: "zum Drucken oder Weitergeben", run: async () => { try { const co = { ...CO_DEFAULT, ...ls.get("company", {}) };
             saveBlob(await tablePdf({ title: `Kontaktliste${type !== "alle" ? " – " + type : ""}`, subtitle: `${co.name ? co.name + " · " : ""}${shown.length} Kontakte · Stand ${fmtDate(isoToday())}`, landscape: true, fontSize: 8,
               columns: [{ label: "Nr.", w: 0.8 }, { label: "Art", w: 1 }, { label: "Name", w: 2.6 }, { label: "Ansprechperson", w: 1.7 }, { label: "Anschrift", w: 3 }, { label: "E-Mail", w: 2.5 }, { label: "Telefon", w: 1.6 }, { label: "Mobil", w: 1.6 }, { label: "UID", w: 1.3 }],
-              rows: shown.map((c) => [c.number || "", c.type || "Kunde", c.name || "", c.contact || "", String(c.address || "").replace(/\n/g, ", "), c.email || "", c.phone || "", c.mobile || "", c.uid || ""]), empty: "Keine Kontakte." }), `kontakte-${isoToday()}.pdf`); } catch (e) { alert("PDF fehlgeschlagen: " + e.message); } } },
+              rows: shown.map((c) => [c.number || "", c.type || "Kunde", c.name || "", c.contact || "", String(c.address || "").replace(/\n/g, ", "), c.email || "", c.phone || "", c.mobile || "", c.uid || ""]), empty: "Keine Kontakte." }), `kontakte-${isoToday()}.pdf`); } catch (e) { uiAlert("PDF fehlgeschlagen: " + e.message); } } },
           { label: "📄 CSV", run: () => downloadCsv(`kontakte-${isoToday()}.csv`, ["Nr.", "Art", "Name", "Ansprechperson", "Anschrift", "E-Mail", "Telefon", "Mobil", "Web", "UID"], shown.map((c) => [c.number || "", c.type || "Kunde", c.name || "", c.contact || "", String(c.address || "").replace(/\n/g, ", "), c.email || "", c.phone || "", c.mobile || "", c.web || "", c.uid || ""])) }];
   const [expOpen, setExpOpen] = useState(false);
   useEffect(() => { if (ls.get("pendingContactExport", null)) { ls.set("pendingContactExport", null); setExpOpen(true); } }, [req]);
@@ -15520,7 +15572,7 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
         <input ref={vcfRef} type="file" accept=".vcf,text/vcard,text/x-vcard" multiple hidden onChange={async (e) => {
           const files = [...e.target.files]; e.target.value = ""; let all = [];
           for (const f of files) all = all.concat(parseVcf(await f.text()));
-          if (!all.length) return alert("Keine Kontakte in der Datei gefunden.");
+          if (!all.length) return uiAlert("Keine Kontakte in der Datei gefunden.");
           setPicked(all.map((c) => ({ ...c, on: true })));
         }} />
         <MBar q={q} setQ={setQ} placeholder="Name, E-Mail, Telefon, Ort suchen" lk={{ sortBy: ctSort, setSortBy: setCtSort, dir: ctDir, sorts: CT_SORTS }}
@@ -15547,7 +15599,7 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
         <input ref={vcfRef} type="file" accept=".vcf,text/vcard,text/x-vcard" multiple hidden onChange={async (e) => {
           const files = [...e.target.files]; e.target.value = ""; let all = [];
           for (const f of files) all = all.concat(parseVcf(await f.text()));
-          if (!all.length) return alert("Keine Kontakte in der Datei gefunden.");
+          if (!all.length) return uiAlert("Keine Kontakte in der Datei gefunden.");
           setPicked(all.map((c) => ({ ...c, on: true })));
         }} />
       </div>
@@ -15741,7 +15793,7 @@ function IconSlotEditor({ storeKey, slots, round = true, hint }) {
   const [st, setSt] = useIconStore(storeKey);
   const set = (k, p) => { const n = { ...st, [k]: { ...(st[k] || {}), ...p } }; Object.keys(n[k]).forEach((x) => n[k][x] == null && delete n[k][x]); if (!Object.keys(n[k]).length) delete n[k]; setSt(n); };
   const up = (k) => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/png,image/jpeg,image/svg+xml,image/webp,image/gif";
-    i.onchange = async () => { const f = i.files?.[0]; if (!f) return; try { const v = await iconFromFile(f, 128, !round, { round }); if (v) set(k, { img: v }); } catch { alert("Bild konnte nicht gelesen werden"); } }; i.click(); };
+    i.onchange = async () => { const f = i.files?.[0]; if (!f) return; try { const v = await iconFromFile(f, 128, !round, { round }); if (v) set(k, { img: v }); } catch { uiAlert("Bild konnte nicht gelesen werden"); } }; i.click(); };
   return (<>{hint && <p className="muted small">{hint}</p>}
     <div className="icslots">{slots.map(([k, label, def, col]) => { const o = st[k] || {}; return (
       <div key={k} className="icslot">
@@ -15956,9 +16008,9 @@ function OwnDesignCards({ D, set, co, setCo }) {
   useEffect(() => { let dead = false; setLhImg(""); if (!lh?.data) return;
     if (lh.type === "img") setLhImg(lh.data); else blobToImages(new Blob([dataUrlBytes(lh.data)], { type: "application/pdf" }), 300, 1).then((x) => !dead && setLhImg(x[0])).catch(() => {});
     return () => { dead = true; }; }, [lh]);
-  const upLogo = async (file) => { setBusy("logo"); try { const logo = await readLogoFile(file); setCo((c) => ({ ...CO_DEFAULT, ...c, logo })); } catch { alert("Das Logo konnte nicht gelesen werden. Bitte PNG, JPG, WebP oder SVG verwenden."); } setBusy(""); };
+  const upLogo = async (file) => { setBusy("logo"); try { const logo = await readLogoFile(file); setCo((c) => ({ ...CO_DEFAULT, ...c, logo })); } catch { uiAlert("Das Logo konnte nicht gelesen werden. Bitte PNG, JPG, WebP oder SVG verwenden."); } setBusy(""); };
   const upLh = async (file) => { setBusy("lh"); try { const x = await readLetterhead(file); ls.set(LH_KEY, x); if (ls.get(LH_KEY, null)?.data !== x.data) throw new Error("Speicher voll");
-      set({ useLH: true }); lhEvt(); } catch (e) { alert("Das Briefpapier konnte nicht übernommen werden" + (/quota|voll/i.test(e.message || "") ? " – die Datei ist zu groß. Bitte eine kleinere PDF oder ein Bild verwenden." : ". Bitte eine PDF oder ein Bild (PNG/JPG) im A4-Format verwenden.")); } setBusy(""); };
+      set({ useLH: true }); lhEvt(); } catch (e) { uiAlert("Das Briefpapier konnte nicht übernommen werden" + (/quota|voll/i.test(e.message || "") ? " – die Datei ist zu groß. Bitte eine kleinere PDF oder ein Bild verwenden." : ". Bitte eine PDF oder ein Bild (PNG/JPG) im A4-Format verwenden.")); } setBusy(""); };
   const delLh = async () => { if (!(await uiAsk("Eigenes Briefpapier entfernen?"))) return; localStorage.removeItem(LH_KEY); ACT.dirty = true; lhEvt(); };
   const drop = (fn) => ({ onDragOver: (e) => e.preventDefault(), onDrop: (e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) fn(f); } });
   const seg = (k, opts) => <div className="seg">{opts.map(([v, l]) => <button key={v} className={(D[k] ?? opts[0][0]) === v ? "on" : ""} onClick={() => set({ [k]: v })}>{l}</button>)}</div>;
@@ -16630,6 +16682,7 @@ function kbRun(entries, kasse) {
   return { saldo, bal, neg };
 }
 const kbBalAt = (entries, kasse, date, before = false) => kbR2((Number(kasse.start) || 0) + entries.filter((e) => e.kasse === kasse.id && (before ? e.date < date : e.date <= date)).reduce((s, e) => s + kbSigned(e), 0));
+const kbServerNo = (entries, kasse, date) => serverNo(`kb:${kasse.id}:${date.slice(0, 4)}`, kbNextNo(entries, kasse, date));
 const kbNextNo = (entries, kasse, date) => entries.filter((e) => e.kasse === kasse.id && (e.date || "").slice(0, 4) === date.slice(0, 4)).reduce((m, e) => Math.max(m, e.no || 0), 0) + 1;
 const kbNet = (e) => (e.vat ? kbR2(e.amount / (1 + e.vat / 100)) : kbR2(e.amount));
 
@@ -16667,7 +16720,7 @@ function KassaEntryWin({ init, kasse, entries, lastCount, docs, onUpload, onScan
   const receipts = (docs || []).filter((d) => !d.trashed).sort((a, b) => (b.documentDate || b.created || "").localeCompare(a.documentDate || a.created || "")).slice(0, 80);
   const linked = docs?.find((d) => d.id === e.docId);
   const fxOn = (e.fxCur || "EUR") !== "EUR", amt0 = kbR2(String(e.amount).replace(",", ".")), eurV = fxOn ? (e.eurAmt > 0 ? kbR2(e.eurAmt) : toEur(amt0, e.fxCur, e.fx)) : amt0;
-  const save = () => {
+  const save = async () => {
     const amount = eurV;   // v0.99.80: Fremdwährung → in Euro in die Kassa, Originalbetrag bleibt gespeichert
     if (!(amt0 > 0)) return setErr("Bitte einen Betrag größer 0 eingeben.");
     if (fxOn && !(amount > 0)) return setErr("Für die Fremdwährung fehlt noch der Kurs bzw. der Euro-Betrag.");
@@ -16678,6 +16731,7 @@ function KassaEntryWin({ init, kasse, entries, lastCount, docs, onUpload, onScan
     const n = { ...e, amount, ...(fxOn ? { fxAmt: amt0, fxCur: e.fxCur, fxRate: Math.round((amt0 / amount) * 10000) / 10000 } : { fxCur: undefined, fx: undefined, fxDate: undefined, fxSrc: undefined, eurAmt: undefined }), text: e.text.trim(), kasse: kasse.id, no: kbNextNo(entries, kasse, e.date), created: new Date().toISOString() };
     const { neg } = kbRun([...entries, n], kasse);
     if (neg) return setErr(`Der Kassenstand würde am ${fmtDate(neg.date)} negativ werden – ein Kassenminus ist nicht zulässig. Fehlt eine Einnahme?`);
+    try { n.no = await kbServerNo(entries, kasse, e.date); } catch { return setErr(NO_NAS_MSG); }
     onSave(n); onClose();
   };
   return (
@@ -16983,12 +17037,15 @@ function KassaPage({ docs, onOpen, onUpload, onScan, notify }) {
     const date = todayISO();
     const s = { id: uid(), kasse: kasse.id, kind: e.kind === "ein" ? "aus" : "ein", amount: e.amount, date, text: `Storno ${kbNo(e)}: ${e.text}`, cat: e.cat, vat: e.vat, beleg: e.beleg, docId: e.docId, eigen: e.eigen, stornoOf: e.id, no: kbNextNo(entries, kasse, date), created: new Date().toISOString() };
     const { neg } = kbRun([...entries, s], kasse);
-    if (neg) return alert("Storno nicht möglich: Der Kassenstand würde negativ werden.");
+    if (neg) return uiAlert("Storno nicht möglich: Der Kassenstand würde negativ werden.");
+    try { s.no = await kbServerNo(entries, kasse, date); } catch { return uiAlert(NO_NAS_MSG); }
     setEntries((l) => [...l.map((x) => (x.id === e.id ? { ...x, stornoBy: s.id } : x)), s]); setDet(null); notify?.("Storno gebucht");
   };
-  const saveCount = (c) => {
+  const saveCount = async (c) => {
+    let diffNo = null;
+    if (c.bookDiff) { try { diffNo = await kbServerNo(entries, kasse, todayISO()); } catch { return uiAlert(NO_NAS_MSG); } }
     setCounts((l) => [...l, c]);
-    if (c.bookDiff) { const date = todayISO(); setEntries((l) => [...l, { id: uid(), kasse: kasse.id, kind: c.diff > 0 ? "ein" : "aus", amount: Math.abs(c.diff), date, text: "Kassendifferenz lt. Kassensturz", cat: c.diff > 0 ? "Sonstige Einnahme" : "Kassendifferenz", eigen: true, no: kbNextNo(l, kasse, date), created: new Date().toISOString(), countId: c.id }]); }
+    if (c.bookDiff) { const date = todayISO(); setEntries((l) => [...l, { id: uid(), kasse: kasse.id, kind: c.diff > 0 ? "ein" : "aus", amount: Math.abs(c.diff), date, text: "Kassendifferenz lt. Kassensturz", cat: c.diff > 0 ? "Sonstige Einnahme" : "Kassendifferenz", eigen: true, no: Math.max(diffNo || 0, kbNextNo(l, kasse, date)), created: new Date().toISOString(), countId: c.id }]); }
     notify?.(c.diff ? `Kassensturz gespeichert · Differenz ${fmtMoney(c.diff)}` : "Kassensturz gespeichert · stimmt ✓");
   };
   const rows = () => perEntries.map((e) => [kbNo(e), fmtDate(e.date), e.beleg || (e.eigen ? "Eigenbeleg" : e.docId ? "Dokument" : ""), e.text + (e.stornoBy ? " (storniert)" : ""), e.cat, e.vat ?? "", e.kind === "ein" ? e.amount : "", e.kind === "aus" ? e.amount : "", saldo[e.id]]);
@@ -19989,6 +20046,8 @@ label>.vehpick.block{margin-top:6px}
 .synchelp{margin-top:6px}
 .synchelpbody p{margin:6px 0}
 .synchelpbody code{font-size:12px;word-break:break-all}
+.syncbanner.warn{background:#b91c1c}
+.nastrash li{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}.nastrash li>span{flex:1;min-width:0}
 .syncbanner.nasro{background:#b45309}
 .nascard .nasdevs ul.plain li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0}
 .syncbanner{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 10px);z-index:500;border:0;border-radius:999px;padding:10px 18px;background:var(--acc);color:#fff;font:inherit;font-size:15px;box-shadow:0 8px 24px rgba(0,0,0,.2);cursor:pointer;max-width:calc(100vw - 24px)}

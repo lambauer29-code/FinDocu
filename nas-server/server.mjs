@@ -12,9 +12,10 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const env = process.env;
 const ROOT = path.resolve(env.FD_ABLAGE || "/findocu");
 const PORT = +(env.FD_PORT || 8770);
@@ -28,8 +29,10 @@ const ORIGINS = (env.FD_ORIGINS || "https://fido-five.vercel.app,tauri://localho
 const MAX_FILE = +(env.FD_MAX_MB || 200) * 1024 * 1024;
 const EXPORT_HOUR = +(env.FD_EXPORT_HOUR ?? 3);
 const KEEP_DAYS = +(env.FD_KEEP_DAYS || 30);
+const TRASH_DAYS = +(env.FD_TRASH_DAYS || 30);   // Server-Papierkorb: so lange bleiben gelöschte Einträge und Dateien wiederherstellbar
 
 const DIR = { sys: path.join(ROOT, "_System"), docs: path.join(ROOT, "Dokumente"), exp: path.join(ROOT, "Export"), bak: path.join(ROOT, "_System", "Sicherung"), cal: path.join(ROOT, "_System", "Kalender"), inbox: path.join(ROOT, "Eingang"), inboxWork: path.join(ROOT, "Eingang", ".wird-importiert"), inboxErr: path.join(ROOT, "Eingang", "Fehler") };
+DIR.trash = path.join(ROOT, "_Papierkorb");
 for (const d of Object.values(DIR)) fs.mkdirSync(d, { recursive: true });
 fs.mkdirSync(path.join(ROOT, "Eingang"), { recursive: true });
 
@@ -43,6 +46,14 @@ CREATE INDEX IF NOT EXISTS records_u ON records(u);
 CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, rel TEXT NOT NULL, mime TEXT, size INTEGER, sha TEXT, u INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT, token TEXT UNIQUE NOT NULL, created TEXT, seen TEXT, ip TEXT);
 `);
+// v1.1.0: Server-Papierkorb (gelöschte Werte bleiben TRASH_DAYS erhalten), vorheriger Wert je Datensatz, Zähler (Rechnungsnummern)
+for (const sql of ["ALTER TABLE records ADD COLUMN pv TEXT", "ALTER TABLE records ADD COLUMN dt TEXT"]) { try { db.exec(sql); } catch {} }
+db.exec(`
+CREATE TABLE IF NOT EXISTS trashfiles (id TEXT PRIMARY KEY, rel TEXT NOT NULL, trel TEXT NOT NULL, mime TEXT, size INTEGER, sha TEXT, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER NOT NULL);
+`);
+// Fingerabdruck eines Werts (gleich wie in der App, src/nas.js) – damit erkennt der Server veraltete Schreibzugriffe
+export const fp = (s) => { if (s == null) return ""; let h = 0x811c9dc5; for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36) + "." + s.length; };
 const metaGet = (k) => db.prepare("SELECT v FROM meta WHERE k=?").get(k)?.v ?? null;
 const metaSet = (k, v) => db.prepare("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(k, String(v));
 // fortlaufende Änderungsnummer statt Uhrzeit – unabhängig von falsch gehenden Uhren
@@ -59,8 +70,12 @@ function newDevice(name, ip) {
   return { id, token };
 }
 const FAILS = new Map(); // ip → {n, until}
-function loginBlocked(ip) { const f = FAILS.get(ip); return f && f.until > Date.now(); }
-function loginFailed(ip) { const f = FAILS.get(ip) || { n: 0, until: 0 }; f.n++; if (f.n >= 10) { f.until = Date.now() + 15 * 60e3; f.n = 0; } FAILS.set(ip, f); }
+const ALLF = { n: 0, since: 0, until: 0 }; // zusätzlich insgesamt: 30 Fehlversuche in 15 Minuten → 5 Minuten Pause für alle (die IP allein lässt sich fälschen)
+function loginBlocked(ip) { const f = FAILS.get(ip); return (f && f.until > Date.now()) || ALLF.until > Date.now(); }
+function loginFailed(ip) {
+  const f = FAILS.get(ip) || { n: 0, until: 0 }; f.n++; if (f.n >= 10) { f.until = Date.now() + 15 * 60e3; f.n = 0; } FAILS.set(ip, f);
+  if (Date.now() - ALLF.since > 15 * 60e3) { ALLF.since = Date.now(); ALLF.n = 0; } if (++ALLF.n >= 30) { ALLF.until = Date.now() + 5 * 60e3; ALLF.n = 0; }
+}
 
 /* ---------- Lesbare Dateiablage ---------- */
 const KAT = [
@@ -120,6 +135,7 @@ export async function runExport(stamp = new Date().toLocaleDateString("sv-SE")) 
   const cut = new Date(Date.now() - KEEP_DAYS * 864e5).toLocaleDateString("sv-SE");
   for (const n of await fsp.readdir(DIR.exp)) if (/^\d{4}-\d{2}-\d{2}$/.test(n) && n < cut) await fsp.rm(path.join(DIR.exp, n), { recursive: true, force: true });
   for (const n of await fsp.readdir(DIR.bak)) { const m = /findocu-(\d{4}-\d{2}-\d{2})\.db$/.exec(n); if (m && m[1] < cut) await fsp.rm(path.join(DIR.bak, n), { force: true }); }
+  await purgeTrash().catch((e) => log("Papierkorb aufräumen fehlgeschlagen:", e.message));
   metaSet("lastExport", new Date().toISOString());
   return { folder: path.join("Export", stamp), collections: Object.keys(byC).length, records: all.length };
 }
@@ -144,7 +160,11 @@ function cors(req, res) {
     res.setHeader("Access-Control-Max-Age", "600");
   }
 }
-const send = (res, code, obj) => { res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }); res.end(JSON.stringify(obj)); };
+const send = (res, code, obj) => {
+  const txt = JSON.stringify(obj), h = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+  if (res.__gz && txt.length > 2048) { const z = zlib.gzipSync(txt, { level: 5 }); res.writeHead(code, { ...h, "content-encoding": "gzip", vary: "Accept-Encoding", "content-length": z.length }); return res.end(z); }
+  res.writeHead(code, h); res.end(txt);
+};
 const fail = (res, code, msg) => send(res, code, { error: msg });
 async function body_(req, limit = 20 * 1024 * 1024) {
   const chunks = []; let n = 0;
@@ -152,7 +172,8 @@ async function body_(req, limit = 20 * 1024 * 1024) {
   return Buffer.concat(chunks);
 }
 const json = async (req) => { const b = await body_(req); try { return b.length ? JSON.parse(b.toString("utf8")) : {}; } catch { throw Object.assign(new Error("Ungültige Daten"), { code: 400 }); } };
-const ipOf = (req) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+// x-forwarded-for gilt nur, wenn die Anfrage vom eigenen Rechner kommt (tailscale serve leitet von 127.0.0.1 weiter) – sonst die echte Gegenstelle
+const ipOf = (req) => { const ra = String(req.socket.remoteAddress || ""), local = /^(::1|127\.|::ffff:127\.)/.test(ra); return local ? String(req.headers["x-forwarded-for"] || ra).split(",").pop().trim() : ra; };
 function auth(req) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || ""); if (!m) return null;
   const d = db.prepare("SELECT id,name,seen FROM devices WHERE token=?").get(tokHash(m[1].trim())); if (!d) return null;
@@ -163,7 +184,7 @@ function auth(req) {
 const ROUTES = [];
 const route = (method, re, needAuth, fn) => ROUTES.push({ method, re, needAuth, fn });
 
-route("GET", /^\/nas\/v1\/status$/, false, (req, res) => send(res, 200, { app: "FinDocu-NAS", version: VERSION, setup: !metaGet("pw"), seq: +metaGet("seq") || 0, lastExport: metaGet("lastExport") }));
+route("GET", /^\/nas\/v1\/status$/, false, (req, res) => send(res, 200, { app: "FinDocu-NAS", version: VERSION, setup: !metaGet("pw"), seq: +metaGet("seq") || 0, lastExport: metaGet("lastExport"), features: ["versions", "trash", "counter", "gzip"] }));
 
 route("POST", /^\/nas\/v1\/setup$/, false, async (req, res) => {
   if (metaGet("pw")) return fail(res, 409, "Passwort ist schon festgelegt");
@@ -195,24 +216,86 @@ route("GET", /^\/nas\/v1\/records$/, true, (req, res) => {
   const rows = since > 0 ? db.prepare("SELECT c,i,v,u,d FROM records WHERE u>? ORDER BY u").all(since) : db.prepare("SELECT c,i,v,u,d FROM records WHERE d=0 ORDER BY u").all();
   send(res, 200, { seq: +metaGet("seq") || 0, full: !(since > 0), records: rows.map((r) => (r.d ? { c: r.c, i: r.i, u: r.u, d: 1 } : { c: r.c, i: r.i, u: r.u, v: r.v })) });
 });
-route("POST", /^\/nas\/v1\/records$/, true, async (req, res) => {
-  const { changes } = await json(req);
+// Löschbremse: löscht ein Gerät in kurzer Zeit auffällig viel, wird nachgefragt (Schutz vor „alles gelöscht“ durch ein geleertes Gerät)
+const DELS = new Map(); // Gerät → { n, since }
+route("POST", /^\/nas\/v1\/records$/, true, async (req, res, dev) => {
+  const { changes, confirm } = await json(req);
   if (!Array.isArray(changes)) return fail(res, 400, "changes fehlt");
-  const movedDocs = [];
+  const cur = db.prepare("SELECT v,d FROM records WHERE c=? AND i=?");
+  const valid = changes.filter((ch) => ch && typeof ch.c === "string" && typeof ch.i === "string" && ch.c && ch.i && (ch.v == null || typeof ch.v === "string"));
+  const realDels = valid.filter((ch) => ch.v == null && (() => { const e = cur.get(ch.c, ch.i); return e && !e.d; })()).length;
+  if (realDels) {
+    const live = db.prepare("SELECT COUNT(*) n FROM records WHERE d=0").get().n;
+    const st = DELS.get(dev.id) || { n: 0, since: Date.now() }; if (Date.now() - st.since > 10 * 60e3) { st.n = 0; st.since = Date.now(); }
+    if (!confirm && st.n + realDels > 25 && st.n + realDels > live * 0.2) return send(res, 409, { error: `Dieses Gerät will ${st.n + realDels} von ${live} Einträgen löschen – bitte bestätigen`, massDelete: st.n + realDels, live });
+    st.n += realDels; DELS.set(dev.id, st);
+  }
+  const movedDocs = [], conflicts = [];
   const seq = tx(() => {
-    const s = nextSeq();
-    const up = db.prepare("INSERT INTO records(c,i,v,u,d) VALUES(?,?,?,?,?) ON CONFLICT(c,i) DO UPDATE SET v=excluded.v,u=excluded.u,d=excluded.d");
-    for (const ch of changes) {
-      if (!ch || typeof ch.c !== "string" || typeof ch.i !== "string" || !ch.c || !ch.i) continue;
-      const del = ch.v == null;
-      if (!del && typeof ch.v !== "string") continue;
-      up.run(ch.c, ch.i, del ? null : ch.v, s, del ? 1 : 0);
-      if (ch.c === "docs") movedDocs.push([ch.i, del]);
+    const s = nextSeq(), now = new Date().toISOString();
+    const up = db.prepare("INSERT INTO records(c,i,v,u,d) VALUES(?,?,?,?,0) ON CONFLICT(c,i) DO UPDATE SET pv=CASE WHEN records.d=0 THEN records.v ELSE records.pv END, v=excluded.v, u=excluded.u, d=0, dt=NULL");
+    const del = db.prepare("UPDATE records SET d=1, u=?, dt=? WHERE c=? AND i=?");   // Wert bleibt für den Server-Papierkorb erhalten
+    for (const ch of valid) {
+      const isDel = ch.v == null, ex = cur.get(ch.c, ch.i), exV = ex && !ex.d ? ex.v : null;
+      // Versionsprüfung: p = Fingerabdruck des Stands, den das Gerät zuletzt vom Server kannte. Passt er nicht (und will das Gerät nicht ohnehin dasselbe), gewinnt der Server.
+      if (typeof ch.p === "string" && fp(exV) !== ch.p && exV !== (isDel ? null : ch.v)) { conflicts.push(exV == null ? { c: ch.c, i: ch.i, d: 1 } : { c: ch.c, i: ch.i, v: exV }); continue; }
+      if (isDel) { if (exV != null) del.run(s, now, ch.c, ch.i); else if (!ex) db.prepare("INSERT INTO records(c,i,v,u,d,dt) VALUES(?,?,NULL,?,1,?)").run(ch.c, ch.i, s, now); }
+      else if (exV !== ch.v) up.run(ch.c, ch.i, ch.v, s);
+      if (ch.c === "docs") movedDocs.push([ch.i, isDel]);
     }
     return s;
   });
   for (const [id, del] of movedDocs) if (!del) await placeFile(id).catch((e) => log("Verschieben fehlgeschlagen", id, e.message));
-  send(res, 200, { seq });
+  if (conflicts.length) log("Veralteter Schreibzugriff abgelehnt:", dev.name, conflicts.length, "Einträge");
+  send(res, 200, { seq, conflicts });
+});
+
+// Zähler (Rechnungs- und Kassabuchnummern): der Server vergibt die nächste Nummer – zwei Geräte bekommen nie dieselbe
+route("POST", /^\/nas\/v1\/counter$/, true, async (req, res) => {
+  const { k, min } = await json(req);
+  if (typeof k !== "string" || !k || k.length > 120) return fail(res, 400, "Zähler fehlt");
+  const n = tx(() => { const c = db.prepare("SELECT n FROM counters WHERE k=?").get(k)?.n || 0, n = Math.max(c, Math.floor(+min) || 0) + 1; db.prepare("INSERT INTO counters(k,n) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET n=excluded.n").run(k, n); return n; });
+  send(res, 200, { k, n });
+});
+
+/* ---------- Server-Papierkorb ---------- */
+async function trashFile(f) {
+  const from = path.join(DIR.docs, f.rel); if (!fs.existsSync(from)) return;
+  let trel = f.rel, n = 2; const pp = path.parse(f.rel);
+  while (fs.existsSync(path.join(DIR.trash, trel))) trel = path.join(pp.dir, `${pp.name} (${n++})${pp.ext}`);
+  const to = path.join(DIR.trash, trel); await fsp.mkdir(path.dirname(to), { recursive: true }); await fsp.rename(from, to);
+  const old = db.prepare("SELECT trel FROM trashfiles WHERE id=?").get(f.id); if (old) await fsp.rm(path.join(DIR.trash, old.trel), { force: true });
+  db.prepare("INSERT INTO trashfiles(id,rel,trel,mime,size,sha,at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET rel=excluded.rel,trel=excluded.trel,mime=excluded.mime,size=excluded.size,sha=excluded.sha,at=excluded.at").run(f.id, f.rel, trel, f.mime, f.size, f.sha, new Date().toISOString());
+  await removeEmptyDirs(path.dirname(from));
+}
+async function removeEmptyTrashDirs(dir) { while (dir.startsWith(DIR.trash) && dir !== DIR.trash) { try { await fsp.rmdir(dir); } catch { return; } dir = path.dirname(dir); } }
+export async function purgeTrash(days = TRASH_DAYS) {
+  const cut = new Date(Date.now() - days * 864e5).toISOString(); let n = 0;
+  for (const t of db.prepare("SELECT * FROM trashfiles WHERE at<?").all(cut)) { const p = path.join(DIR.trash, t.trel); await fsp.rm(p, { force: true }); await removeEmptyTrashDirs(path.dirname(p)); db.prepare("DELETE FROM trashfiles WHERE id=?").run(t.id); n++; }
+  n += db.prepare("UPDATE records SET v=NULL, pv=NULL WHERE d=1 AND v IS NOT NULL AND (dt IS NULL OR dt<?)").run(cut).changes;
+  return n;
+}
+const trashTitle = (c, v) => { try { const o = JSON.parse(v); if (o && typeof o === "object" && !Array.isArray(o)) return String(o.title || o.name || o.number || o.text || o.counterparty || o.purpose || "").slice(0, 120); } catch {} return ""; };
+route("GET", /^\/nas\/v1\/trash$/, true, (req, res) => {
+  const rows = db.prepare("SELECT c,i,v,dt FROM records WHERE d=1 AND v IS NOT NULL ORDER BY dt DESC LIMIT 2000").all();
+  const files = new Set(db.prepare("SELECT id FROM trashfiles").all().map((f) => f.id));
+  send(res, 200, { days: TRASH_DAYS, records: rows.map((r) => ({ c: r.c, i: r.i, at: r.dt, title: trashTitle(r.c, r.v), file: r.c === "docs" && files.has(r.i) })), total: db.prepare("SELECT COUNT(*) n FROM records WHERE d=1 AND v IS NOT NULL").get().n });
+});
+route("POST", /^\/nas\/v1\/trash\/restore$/, true, async (req, res) => {
+  const { items, since } = await json(req);
+  const rows = Array.isArray(items) ? items.map((x) => db.prepare("SELECT c,i FROM records WHERE c=? AND i=? AND d=1 AND v IS NOT NULL").get(String(x.c), String(x.i))).filter(Boolean)
+    : typeof since === "string" ? db.prepare("SELECT c,i FROM records WHERE d=1 AND v IS NOT NULL AND dt>=?").all(since) : [];
+  if (!rows.length) return send(res, 200, { restored: 0, seq: +metaGet("seq") || 0 });
+  const seq = tx(() => { const s = nextSeq(); const st = db.prepare("UPDATE records SET d=0, dt=NULL, u=? WHERE c=? AND i=?"); for (const r of rows) st.run(s, r.c, r.i); return s; });
+  let files = 0;
+  for (const r of rows) if (r.c === "docs") {
+    const t = db.prepare("SELECT * FROM trashfiles WHERE id=?").get(r.i); if (!t || db.prepare("SELECT id FROM files WHERE id=?").get(r.i)) continue;
+    const rel = freeRel(t.rel, r.i), to = path.join(DIR.docs, rel);
+    try { await fsp.mkdir(path.dirname(to), { recursive: true }); await fsp.rename(path.join(DIR.trash, t.trel), to); await removeEmptyTrashDirs(path.dirname(path.join(DIR.trash, t.trel)));
+      db.prepare("INSERT INTO files(id,rel,mime,size,sha,u) VALUES(?,?,?,?,?,?)").run(r.i, rel, t.mime, t.size, t.sha, seq); db.prepare("DELETE FROM trashfiles WHERE id=?").run(r.i); files++; } catch (e) { log("Wiederherstellen fehlgeschlagen", r.i, e.message); }
+  }
+  log("Papierkorb: wiederhergestellt", rows.length, "Einträge,", files, "Dateien");
+  send(res, 200, { restored: rows.length, files, seq });
 });
 
 // Dateien (Original-PDF/Bild eines Dokuments, Kennung = Dokument-id)
@@ -229,16 +312,19 @@ route("PUT", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) => 
   const old = db.prepare("SELECT * FROM files WHERE id=?").get(id);
   const rel = freeRel(relPathFor(docOf(id), mime, name || old?.rel), id);
   const abs = path.join(DIR.docs, rel), tmp = abs + ".tmp-" + process.pid;
+  const sha = crypto.createHash("sha256").update(buf).digest("hex");
+  // v1.1.0: wird eine vorhandene Datei durch einen ANDEREN Inhalt ersetzt, wandert die alte in den Server-Papierkorb
+  if (old && old.sha && old.sha !== sha) await trashFile(old).catch((e) => log("Papierkorb fehlgeschlagen", id, e.message));
   await fsp.mkdir(path.dirname(abs), { recursive: true });
   await fsp.writeFile(tmp, buf); await fsp.rename(tmp, abs);
   if (old && old.rel !== rel) { await fsp.rm(path.join(DIR.docs, old.rel), { force: true }); await removeEmptyDirs(path.dirname(path.join(DIR.docs, old.rel))); }
-  const sha = crypto.createHash("sha256").update(buf).digest("hex"), s = nextSeq();
+  const s = nextSeq();
   db.prepare("INSERT INTO files(id,rel,mime,size,sha,u) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET rel=excluded.rel,mime=excluded.mime,size=excluded.size,sha=excluded.sha,u=excluded.u").run(id, rel, mime, buf.length, sha, s);
   send(res, 200, { id, path: path.join("Dokumente", rel), size: buf.length, sha });
 });
 route("DELETE", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) => {
   const f = db.prepare("SELECT * FROM files WHERE id=?").get(m[1]);
-  if (f) { await fsp.rm(path.join(DIR.docs, f.rel), { force: true }); await removeEmptyDirs(path.dirname(path.join(DIR.docs, f.rel))); db.prepare("DELETE FROM files WHERE id=?").run(m[1]); }
+  if (f) { await trashFile(f).catch(async (e) => { log("Papierkorb fehlgeschlagen", f.id, e.message); }); db.prepare("DELETE FROM files WHERE id=?").run(m[1]); }
   send(res, 200, { ok: true });
 });
 route("GET", /^\/nas\/v1\/files$/, true, (req, res) => send(res, 200, { files: db.prepare("SELECT id,rel,mime,size,sha,u FROM files ORDER BY rel").all() }));
@@ -364,6 +450,7 @@ async function serveWeb(req, res) {
 
 export const server = http.createServer(async (req, res) => {
   cors(req, res);
+  res.__gz = /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""));
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
   const p = new URL(req.url, "http://x").pathname;
   try {

@@ -27,6 +27,37 @@ ok(fs.existsSync(ABL+"/Dokumente/2026/Rechnungen/2026-03-04 Strom A1 Energie AG.
 [s,r]=await j("POST","/export"); ok(s===200,"Export "+JSON.stringify(r));
 ok(fs.readdirSync(ABL+"/"+r.folder).includes("docs.csv")&&fs.readdirSync(ABL+"/_System/Sicherung").length===1,"Export-Dateien + Datenbank-Sicherung vorhanden");
 ok(fs.readFileSync(ABL+"/"+r.folder+"/docs.csv","utf8").includes("Dokumente/2025/Verträge/"),"CSV verweist auf lesbaren Dateipfad");
+// ---- v1.1.0: Versionsprüfung, Papierkorb, Zähler, Löschbremse ----
+const { fp } = await import("./server.mjs").catch(() => ({ fp: null }));
+const FP = fp || ((x)=>{ if (x == null) return ""; let h = 0x811c9dc5; for (let k = 0; k < x.length; k++) { h ^= x.charCodeAt(k); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36) + "." + x.length; });
+const fb1=JSON.stringify({vehicles:[{id:"v1"}],entries:[]}), fb2=JSON.stringify({vehicles:[{id:"v1"}],entries:[{id:"e1"}]}), fb3=JSON.stringify({vehicles:[{id:"v1"}],entries:[],rem:[1]});
+[s,r]=await j("POST","/records",{changes:[{c:"ls:fbook",i:"__",v:fb1,p:""}]}); ok(s===200&&!r.conflicts.length,"neuer Datensatz mit Fingerabdruck angenommen");
+[s,r]=await j("POST","/records",{changes:[{c:"ls:fbook",i:"__",v:fb2,p:FP(fb1)}]}); ok(!r.conflicts.length,"Änderung auf aktuellem Stand angenommen (iPhone tankt)");
+[s,r]=await j("POST","/records",{changes:[{c:"ls:fbook",i:"__",v:fb3,p:FP(fb1)}]}); ok(r.conflicts.length===1&&r.conflicts[0].v===fb2,"veralteter Schreibzugriff abgelehnt, Server-Stand kommt zurück (Mac mit altem Stand)");
+[s,r]=await j("GET","/records"); ok(r.records.find(x=>x.c==="ls:fbook").v===fb2,"Fahrtenbuch-Eintrag vom iPhone ist erhalten");
+[s,r]=await j("POST","/records",{changes:[{c:"ls:fbook",i:"__",v:fb2,p:FP(fb1)}]}); ok(!r.conflicts.length,"gleicher Wert trotz altem Fingerabdruck = kein Konflikt");
+[s,r]=await j("POST","/records",{changes:[{c:"ls:fbook",i:"__",v:fb3}]}); ok(!r.conflicts.length,"altes Gerät ohne Fingerabdruck wird wie bisher angenommen");
+// Papierkorb: Dokument + Datei löschen und zurückholen
+[s,r]=await j("POST","/records",{changes:[{c:"docs",i:"d1",v:null}]}); [s,r]=await j("DELETE","/files/d1");
+ok(!fs.existsSync(ABL+"/Dokumente/2025")&&fs.readdirSync(ABL+"/_Papierkorb/2025/Verträge").length===1,"gelöschte Datei liegt im _Papierkorb");
+[s,r]=await j("GET","/trash"); ok(r.records.some(x=>x.c==="docs"&&x.i==="d1"&&x.file&&x.title.startsWith("Strom")),"Papierkorb listet Dokument mit Titel");
+[s,r]=await j("GET","/records"); ok(!r.records.some(x=>x.c==="docs"),"gelöschtes Dokument ist aus dem Bestand");
+[s,r]=await j("POST","/trash/restore",{items:[{c:"docs",i:"d1"}]}); ok(r.restored===1&&r.files===1,"Wiederherstellen: Eintrag + Datei");
+[s,r]=await j("GET","/files/d1"); ok(s===200,"wiederhergestellte Datei ist ladbar");
+[s,r]=await j("GET","/records"); ok(r.records.some(x=>x.c==="docs"&&x.i==="d1"),"Dokument wieder im Bestand");
+// Datei mit anderem Inhalt ersetzen → alte in den Papierkorb
+[s,r]=await j("PUT","/files/d1",new TextEncoder().encode("%PDF-1.4 anders"),{"content-type":"application/pdf","x-file-name":"scan.pdf"}); ok(s===200&&fs.existsSync(ABL+"/_Papierkorb/2025/Verträge"),"ersetzte Datei: alte Fassung im Papierkorb");
+// Zähler
+[s,r]=await j("POST","/counter",{k:"inv:RE:2026",min:3}); const n1=r.n; [s,r]=await j("POST","/counter",{k:"inv:RE:2026",min:1}); ok(n1===4&&r.n===5,"Zähler: 4, dann 5 (nie doppelt)");
+const par=await Promise.all(Array.from({length:8},()=>j("POST","/counter",{k:"kb:2026",min:0}))); ok(new Set(par.map(x=>x[1].n)).size===8,"8 gleichzeitige Anfragen → 8 verschiedene Nummern");
+// Löschbremse
+const many=Array.from({length:60},(_,k)=>({c:"tx",i:"m"+k,v:JSON.stringify({id:"m"+k})}));
+[s,r]=await j("POST","/records",{changes:many});
+[s,r]=await j("POST","/records",{changes:many.map(x=>({c:x.c,i:x.i,v:null}))}); ok(s===409&&r.massDelete>=60,"Massenlöschung wird angehalten ("+r.error+")");
+[s,r]=await j("GET","/records"); ok(r.records.filter(x=>x.c==="tx").length===60,"nichts gelöscht");
+[s,r]=await j("POST","/records",{changes:many.map(x=>({c:x.c,i:x.i,v:null})),confirm:true}); ok(s===200,"mit Bestätigung gelöscht");
+[s,r]=await j("POST","/trash/restore",{since:"2000-01-01"}); ok(r.restored>=60,"alles aus dem Papierkorb zurück ("+r.restored+")");
+const gz=await fetch(B+"/records",{headers:{authorization:"Bearer "+T,"accept-encoding":"gzip"}}); ok(gz.headers.get("content-encoding")==="gzip"&&(await gz.json()).records.length>60,"Antwort komprimiert und lesbar");
 const T1=T; T=""; [s,r]=await j("POST","/login",{password:"falsch"}); ok(s===401,"falsches Passwort");
 [s,r]=await j("POST","/login",{password:"geheim123",device:"iPhone"}); ok(s===200,"Login 2. Gerät"); T=r.token;
 [s,r]=await j("GET","/devices"); ok(r.devices.length===2,"2 Geräte");

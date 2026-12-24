@@ -48,18 +48,23 @@ async function call(method, path, { body, raw, headers = {}, timeout = 20000, ur
   }
   clearTimeout(t);
   if (r.status === 401 && tok && !url) { authLost = true; setNasCfg({ needsLogin: true }); dispatchEvent(new Event("findocu-nas")); }
-  if (!r.ok) { let m = ""; try { m = (await r.json()).error; } catch {} const e = new Error(m || `NAS-Fehler ${r.status}`); e.status = r.status; if (r.status >= 500 && !url) setOnline(false, e.message); throw e; }
+  if (!r.ok) { let j = {}; try { j = await r.json(); } catch {} const e = new Error(j.error || `NAS-Fehler ${r.status}`); e.status = r.status; e.info = j;
+    // v1.5.0: nur ein Serverfehler beim Abgleich selbst schaltet auf „nur lesen“ – nicht z. B. ein fehlgeschlagener Export
+    if (r.status >= 500 && !url && /^\/(records|status)/.test(path)) setOnline(false, e.message); throw e; }
   if (!url) { if (!online) setOnline(true); }
   return blob ? r : r.status === 204 ? null : r.json();
 }
 
 /* ---------- Anmelden / Einrichten ---------- */
 export async function nasProbe(url) { return call("GET", "/status", { url: nasUrl(url), token: "" , timeout: 10000 }); }
-export async function nasConnect(url, password, deviceName, { setup = false } = {}) {
+export async function nasConnect(url, password, deviceName, { setup = false, keep = false } = {}) {
   const u = nasUrl(url);
   if (!/^https:\/\//i.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(u)) throw new Error("Die Adresse muss mit https:// beginnen (Tailscale-HTTPS)");
   const r = await call("POST", setup ? "/setup" : "/login", { url: u, token: "", body: { password, device: deviceName || defaultDeviceName() } });
   authLost = false; online = true;
+  // keep = nur neu anmelden (Token abgelaufen/entfernt): der bekannte Stand bleibt, danach läuft der normale Abgleich mit Versionsprüfung –
+  // vorher wurde hier alles vom Gerät hochgeladen und konnte Neueres auf der NAS überschreiben
+  if (keep && nasCfg().url === u && (await loadBase())) { setNasCfg({ token: r.token, deviceId: r.id, needsLogin: false, lastError: "", stale: true }); return r; }
   setNasCfg({ url: u, token: r.token, deviceId: r.id, deviceName: deviceName || defaultDeviceName(), seq: 0, needsLogin: false, lastError: "", ready: false });
   await kvSet("nasBase", null);
   return r;
@@ -75,6 +80,16 @@ export const nasRemoveDevice = (id) => call("DELETE", "/devices/" + encodeURICom
 export const nasStatus = () => call("GET", "/status", { timeout: 8000 });
 export const nasChangePassword = (old, password, logoutOthers) => call("POST", "/password", { body: { old, password, logoutOthers } });
 export const nasRunExport = () => call("POST", "/export", { timeout: 120000 });
+// v1.5.0: Server-Papierkorb und Zähler (ab Server 1.1.0)
+export const nasTrash = () => call("GET", "/trash", { timeout: 30000 });
+export const nasTrashRestore = (body) => call("POST", "/trash/restore", { body, timeout: 120000 });
+/** nächste fortlaufende Nummer vom Server (min = höchste lokal bekannte Nummer). Wirft, wenn die NAS nicht erreichbar ist. */
+export async function nasCounter(k, min = 0) {
+  try { return (await call("POST", "/counter", { body: { k, min }, timeout: 10000 })).n; }
+  catch (e) { if (e.status === 404) return null; throw e; }   // alter Server ohne Zähler → App zählt wie bisher selbst
+}
+// Fingerabdruck eines Werts – gleich wie am Server (nas-server/server.mjs)
+export const fp = (s) => { if (s == null) return ""; let h = 0x811c9dc5; for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36) + "." + s.length; };
 
 /* ---------- Dateien ---------- */
 // kleiner Zwischenspeicher im Arbeitsspeicher (zuletzt geöffnete Dateien), max. ca. 80 MB
@@ -136,35 +151,45 @@ async function applyRemote(db, L, base, records, { replace = false } = {}) {
   return touched.size;
 }
 
-let running = null;
-const once = (fn) => (...a) => { if (running) return running; running = fn(...a).finally(() => { running = null; }); return running; };
+// v1.5.0: Holen und Senden laufen nacheinander (vorher teilten sie eine Sperre – ein Holen während des Sendens wurde übersprungen).
+// Gleichartige Aufrufe, die schon warten, werden zusammengelegt.
+let chain = Promise.resolve();
+const once = (fn) => { let waiting = null; return (...a) => { if (waiting) return waiting; const p = chain.then(() => { waiting = null; return fn(...a); }); waiting = p; chain = p.catch(() => {}); return p; }; };
+/** wartet, bis ein laufender Abgleich fertig ist (z. B. vor „Alles löschen“) */
+export const nasIdle = () => chain;
 
 /* Ziehen: Änderungen vom Server übernehmen (nur beim Start bzw. vor einem Neuladen – sonst überschreibt die laufende App sie) */
-export const nasPull = once(async (db, { onStep = () => {}, replace = false } = {}) => {
+export const nasPull = once(async (db, { onStep = () => {}, replace = false, cancelled = () => false } = {}) => {
   const c = nasCfg(); let base = await loadBase();
   const full = replace || !base || !c.seq;
   onStep(full ? "Lade Daten von der NAS …" : "Prüfe Änderungen auf der NAS …");
   const r = await call("GET", "/records" + (full ? "" : "?since=" + c.seq), { timeout: 60000 });
   if (!base) base = { data: {}, files: {} };
+  if (cancelled()) return { applied: 0, cancelled: true };   // Start-Zeitlimit abgelaufen: die App läuft schon – jetzt nichts mehr unter ihr ändern
   const L = await snapshot(db);
   const n = await applyRemote(db, L, base, r.records, { replace: full });
   if (full) { const fl = await call("GET", "/files", { timeout: 60000 }); base.files = Object.fromEntries(fl.files.map((f) => [f.id, f.size])); }
   await saveBase(base);
-  setNasCfg({ seq: r.seq, lastSync: new Date().toISOString(), pending: 0, ready: true });
+  setNasCfg({ seq: r.seq, lastSync: new Date().toISOString(), pending: 0, ready: true, stale: false });
   return { applied: n };
 });
 
 /* Schieben: eigene Änderungen sofort an den Server. Fremde Änderungen werden nur gemeldet (pending). */
-export const nasPush = once(async (db, { onStep = () => {}, all = false } = {}) => {
-  if (!nasOn()) return { up: 0 };
+export const nasPush = once(async (db, { onStep = () => {}, all = false, confirmDeletes = false } = {}) => {
+  if (!nasOn() || paused) return { up: 0 };
   const c = nasCfg(); const base = (await loadBase()) || { data: {}, files: {} };
+  if (c.massDelete && !confirmDeletes) return { up: 0, massDelete: c.massDelete };   // wartet auf die Antwort des Nutzers
   const L = await snapshot(db), changes = [], changedDocs = new Set();
   for (const [col, items] of Object.entries(L)) {
     if (!dataKey(col)) continue; const b = base.data[col] || {};
-    for (const [i, v] of Object.entries(items)) if (all || b[i] !== v) { changes.push({ c: col, i, v }); if (col === "docs") changedDocs.add(i); }
+    // p = Fingerabdruck des Stands, den dieses Gerät zuletzt vom Server kannte → der Server lehnt veraltete Schreibzugriffe ab
+    for (const [i, v] of Object.entries(items)) if (all || b[i] !== v) { changes.push(all ? { c: col, i, v } : { c: col, i, v, p: fp(b[i]) }); if (col === "docs") changedDocs.add(i); }
   }
-  const delDocs = [];
-  for (const [col, items] of Object.entries(base.data)) for (const i of Object.keys(items)) if (!L[col] || L[col][i] === undefined) { changes.push({ c: col, i, v: null }); if (col === "docs") delDocs.push(i); }
+  let delDocs = [], conflicts = 0;
+  for (const [col, items] of Object.entries(base.data)) for (const i of Object.keys(items)) if (!L[col] || L[col][i] === undefined) { changes.push({ c: col, i, v: null, p: fp(items[i]) }); if (col === "docs") delDocs.push(i); }
+  // v1.5.0: Schutz am Gerät – ist hier plötzlich fast alles weg (geleertes Gerät, Browserdaten gelöscht), wird NICHT gelöscht, sondern nachgefragt
+  const nDel = changes.filter((ch) => ch.v == null).length, nBase = Object.values(base.data).reduce((n, o) => n + Object.keys(o).length, 0);
+  if (!confirmDeletes && nDel > 25 && nDel > nBase * 0.2) { setNasCfg({ massDelete: { n: nDel, live: nBase } }); dispatchEvent(new Event("findocu-nas")); return { up: 0, massDelete: { n: nDel, live: nBase } }; }
   // 1) fremde Änderungen seit dem letzten Stand?
   const remote = c.seq ? await call("GET", "/records?since=" + c.seq, { timeout: 30000 }) : { records: [], seq: 0 };
   const foreign = remote.records.filter((r) => (r.d ? base.data[r.c]?.[r.i] !== undefined : base.data[r.c]?.[r.i] !== r.v)).length;
@@ -187,16 +212,31 @@ export const nasPush = once(async (db, { onStep = () => {}, all = false } = {}) 
   for (let k = 0; k < changes.length; k += 500) {
     const part = changes.slice(k, k + 500);
     onStep(changes.length > 500 ? `Speichere auf der NAS (${Math.min(k + 500, changes.length)}/${changes.length}) …` : "Speichere auf der NAS …");
-    const r = await call("POST", "/records", { body: { changes: part }, timeout: 60000 });
-    for (const ch of part) { if (ch.v == null) { if (base.data[ch.c]) delete base.data[ch.c][ch.i]; } else (base.data[ch.c] ||= {})[ch.i] = ch.v; }
+    let r;
+    try { r = await call("POST", "/records", { body: { changes: part, ...(confirmDeletes ? { confirm: true } : {}) }, timeout: 60000 }); }
+    catch (e) { if (e.status === 409 && e.info?.massDelete) { setNasCfg({ massDelete: { n: e.info.massDelete, live: e.info.live } }); dispatchEvent(new Event("findocu-nas")); return { up, massDelete: e.info }; } throw e; }
+    const lost = new Set((r.conflicts || []).map((x) => x.c + "\u0001" + x.i));
+    for (const ch of part) { if (lost.has(ch.c + "\u0001" + ch.i)) continue; if (ch.v == null) { if (base.data[ch.c]) delete base.data[ch.c][ch.i]; } else (base.data[ch.c] ||= {})[ch.i] = ch.v; }
+    if (r.conflicts?.length) {   // der Server hatte Neueres: seinen Stand übernehmen – die laufende App muss danach neu laden
+      conflicts += r.conflicts.length; delDocs = delDocs.filter((id) => !lost.has("docs\u0001" + id));
+      await applyRemote(db, L, base, r.conflicts.map((x) => ({ ...x, u: r.seq })));
+    }
     if (!foreign) seq = r.seq;
     await saveBase(base);
   }
   for (const id of delDocs) { await call("DELETE", "/files/" + id).catch(() => {}); delete base.files[id]; }
   await saveBase(base);
-  setNasCfg({ seq, lastSync: new Date().toISOString(), pending: foreign });
-  return { up, sent: changes.length, pending: foreign };
+  setNasCfg({ seq, lastSync: new Date().toISOString(), pending: foreign + conflicts, massDelete: null, ...(conflicts ? { conflictAt: new Date().toISOString() } : {}) });
+  if (conflicts) dispatchEvent(new CustomEvent("findocu-nas-conflict", { detail: { n: conflicts } }));
+  return { up, sent: changes.length, pending: foreign + conflicts, conflicts };
 });
+
+// Senden anhalten (z. B. während „Alles löschen“ am Gerät läuft)
+let paused = false;
+export const nasPause = (v = true) => { paused = !!v; };
+/** Massenlöschung: der Nutzer hat bestätigt → wirklich löschen; oder abgelehnt → Stand der NAS zurückholen */
+export const nasConfirmDeletes = (db) => nasPush(db, { confirmDeletes: true });
+export async function nasRejectDeletes(db) { setNasCfg({ massDelete: null }); return nasPull(db, { replace: true }); }
 
 /* Erstes Verbinden: entweder Stand der NAS übernehmen oder eigene Daten hochladen (+ danach alles von der NAS holen) */
 export async function nasFirstSync(db, how, onStep = () => {}) {
@@ -209,14 +249,18 @@ export async function nasFirstSync(db, how, onStep = () => {}) {
 export async function nasStartup(db, onStep) {
   if (!nasOn()) return null;
   try {
-    return await Promise.race([nasPull(db, { onStep }), new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("NAS antwortet nicht"), { offline: true })), 15000))]);
-  } catch (e) { if (e.offline) setOnline(false, e.message); else setNasCfg({ lastError: e.message }); return { error: e.message }; }
+    let late = false;
+    return await Promise.race([nasPull(db, { onStep, cancelled: () => late }), new Promise((_, rej) => setTimeout(() => { late = true; rej(Object.assign(new Error("NAS antwortet nicht"), { offline: true })); }, 15000))]);
+  } catch (e) { setNasCfg({ stale: true }); if (e.offline) setOnline(false, e.message); else setNasCfg({ lastError: e.message }); return { error: e.message }; }
 }
 
 /* Im Nur-lesen-Zustand regelmäßig prüfen, ob die NAS wieder da ist */
 export async function nasCheck() {
   if (!nasOn()) return false;
-  try { await call("GET", "/status", { timeout: 8000 }); if (authLost) return false; setOnline(true); return true; } catch { return false; }
+  try { await call("GET", "/status", { timeout: 8000 }); if (authLost) return false; setOnline(true);
+    // der Start-Abgleich hat nicht geklappt → dieser Stand ist evtl. alt: erst neu laden, dann wieder schreiben
+    if (nasCfg().stale) setNasCfg({ pending: Math.max(1, nasCfg().pending || 0) });
+    return true; } catch { return false; }
 }
 
 /* ---------- KI-Funktionen (/api/…) über die NAS statt Vercel ----------
