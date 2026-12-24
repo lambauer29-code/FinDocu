@@ -15055,7 +15055,7 @@ function InvoicesPage({ me, txs = [], notify, onArchive, setTab, req = 0, book }
                   {pay && <button className="link pos small" onClick={async (e) => { e.stopPropagation(); if (book) await book.link(pay.id, x); patch(x.id, { status: "bezahlt", paidAt: pay.date, paidTx: pay.id, paidAccount: pay.accountId, payMethod: "Überweisung" }); }}>💡 Zahlung vom {fmtDate(pay.date)} gefunden – als bezahlt markieren</button>}</>,
                 nr: <>{x.kind === "angebot" ? "Angebot " : ""}{x.number || <span className="muted">Entwurf</span>}{x.fromTemplate && " 🔁"}</>,
                 date: fmtDate(x.date),
-                due: x.kind === "rechnung" && !["entwurf", "bezahlt", "storniert"].includes(s) ? fmtDate(invDueEff(x)) : s === "bezahlt" && x.paidAt ? <span className="muted">bezahlt {fmtDate(x.paidAt)}</span> : <span className="muted">–</span>,
+                due: x.kind === "rechnung" && !["entwurf", "bezahlt", "storniert"].includes(s) ? fmtDate(invDueEff(x)) : s === "bezahlt" && x.paidAt ? <span className="muted" title={"bezahlt am " + fmtDate(x.paidAt)}>✓ {fmtDate(x.paidAt)}</span> : <span className="muted">–</span>,
                 amt: <b className="invamt">{fmtInv(x)}</b>,
                 stat: <span className="invstcell" onClick={(e) => e.stopPropagation()}>{s === "überfällig" && <button className="iconbtn ltremind" title={remindName((x.reminders || []).length)} aria-label={remindName((x.reminders || []).length)} onClick={() => setRemind(x)}>📮</button>}
                   {x.kind === "angebot" && s === "offen" && <button className="btn sm" onClick={() => toInvoice(x)}>→ Rechnung</button>}
@@ -16533,7 +16533,7 @@ function ArticlesPage({ setTab }) {
 
 const FK_COLS = { lead: 44, flex: "name", trail: 150, trailLbl: "Aktionen", cols: [["name", "Anbieter"], ["cat", "Kategorie", 150], ["sub", "Details", 260], ["iv", "Intervall", 100], ["amt", "Kosten", 110], ["stat", "Status", 160]] };
 const CT_COLS = { lead: 40, flex: "name", trail: 84, trailLbl: "", cols: [["name", "Vertrag"], ["prov", "Anbieter", 170], ["cat", "Art", 120], ["iv", "Intervall", 110], ["cancel", "Kündigen bis", 130], ["amt", "Kosten", 110], ["stat", "Status", 100]] };
-const CUST_COLS = { lead: 40, flex: "name", trail: 90, trailLbl: "", cols: [["name", "Name"], ["type", "Art", 120], ["nr", "Nummer", 100], ["city", "Ort", 150], ["contact", "Kontakt", 100], ["open", "Rechnungen", 170]] };
+const CUST_COLS = { lead: 40, flex: "name", trail: 90, trailLbl: "", cols: [["name", "Name"], ["type", "Art", 120], ["nr", "Nummer", 100], ["city", "Ort", 150], ["contact", "Kontakt", 100], ["open", "Rechnungen", 210]] };
 const ART_COLS = { lead: 40, flex: "text", cols: [["text", "Bezeichnung"], ["nr", "Nummer", 100], ["grp", "Gruppe", 130], ["stock", "Bestand", 110, "r"], ["loc", "Lagerort", 140], ["price", "Preis", 120, "r"]] };
 /* ======================= Besitz & Garantie (Privat + Firma) ======================= */
 const AST_COLS = { lead: 40, flex: "name", trail: 120, trailLbl: "Aktionen", cols: [["name", "Gerät"], ["brand", "Marke", 130], ["date", "Gekauft", 104], ["warr", "Garantie", 170], ["dealer", "Händler", 150], ["price", "Kaufpreis", 116, "r"], ["stat", "Status", 120], ["scope", "Bereich", 100]] };
@@ -21610,5 +21610,13 @@ html body .stmtbar .chip.on{background:color-mix(in srgb,var(--acc) 18%,transpar
 /* D7/D4: Ablagefeld überall gleich – volle Breite, Text in ein bis zwei Zeilen statt schmalem Kasten */
 .docdrop{width:100%;min-width:0}
 .uniwidget .docdrop b{font-size:14px!important;line-height:1.3}.uniwidget .docdrop small{font-size:12px!important;line-height:1.35}
+
+/* D9: Monate ohne Buchungen – kleiner grauer Punkt statt großem Oval (die allgemeine Klasse .empty brachte 40 px Innenabstand mit) */
+.stbdot.empty{padding:0;width:12px;height:12px}
+/* D14: heller Modus – grüne Kleinbeträge in der Seitenleiste dunkler (vorher hellgrün auf weiß) */
+html[data-theme="light"] nav .accitem .ab.pos,html[data-theme="light"] nav .ab.pos,html[data-theme="light"] nav .pos{color:color-mix(in srgb,var(--pos,var(--ok)) 68%,#000)!important}
+
+/* D13: „bezahlt 24.12.2026“ passt in die Spalte „Fällig“ (vorher abgeschnitten) */
+.ctab .ccell.c-due .muted{font-size:.84em;letter-spacing:0}
 
 `;
