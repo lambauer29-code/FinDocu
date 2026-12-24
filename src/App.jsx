@@ -9884,7 +9884,7 @@ function stbYearData(year, D, opt, map) {
 /* ======================= v0.99.45: Rücklage Einkommensteuer + SVS · Kleinunternehmergrenze ======================= */
 // Rechenwerte je Jahr (bmf.gv.at / usp.gv.at / wko.at, Stand 11/2026). Die KI-Abfrage („reserve“) kann sie für das gewählte Jahr überschreiben.
 const RL_RULES = {
-  2025: { br: [[13308, 0], [21617, 0.2], [35836, 0.3], [69166, 0.4], [103072, 0.48], [1e6, 0.5], [null, 0.55]], gfbRate: 0.15, gfbCap: 33000, kv: 0.068, pv: 0.185, sv: 0.0153, uvMonth: 11.35, vg: 6613.2, mbg: 6613.2, hbg: 90300, kuLimit: 55000, kuTol: 60500, vfb: 730, kest: 0.275 },
+  2025: { br: [[13308, 0], [21617, 0.2], [35836, 0.3], [69166, 0.4], [103072, 0.48], [1e6, 0.5], [null, 0.55]], gfbRate: 0.15, gfbCap: 33000, kv: 0.068, pv: 0.185, sv: 0.0153, uvMonth: 12.07, vg: 6613.2, mbg: 6613.2, hbg: 90300, kuLimit: 55000, kuTol: 60500, vfb: 730, kest: 0.275 },
   2026: { br: [[13539, 0], [21992, 0.2], [36458, 0.3], [70365, 0.4], [104859, 0.48], [1e6, 0.5], [null, 0.55]], gfbRate: 0.15, gfbCap: 33000, kv: 0.068, pv: 0.185, sv: 0.0153, uvMonth: 12.95, vg: 6613.2, mbg: 6613.2, hbg: 97020, kuLimit: 55000, kuTol: 60500, vfb: 730, kest: 0.275 }
 };
 const RL_DEF = { salary: "ki", lz: {}, gross: "", svs: "ki", trade: "ki", paidEst: {}, paidSvs: {}, proj: true, showFirma: true, showHome: true };
