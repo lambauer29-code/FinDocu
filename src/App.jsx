@@ -5193,7 +5193,7 @@ function Analysis({ txs, accounts, hasCash, editing = false, setEditing = () => 
           <div className="tilehead"><b>Ausgaben nach Wochentag</b></div>
           <div className="wdbars">{wd.map((v, i) => (
             <div key={i} className="wdcol" title={fmtMoney(v)}><div className="wdv" style={{ height: (v / wdMax) * 100 + "%" }} /><small>{WD[i]}</small></div>))}</div>
-          <small className="muted">Am meisten am {["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"][wd.indexOf(Math.max(...wd))]}{wd.some(Boolean) ? ` (${fmtMoney(Math.max(...wd))})` : ""}</small>
+          <small className="muted">{!wd.some(Boolean) ? "Noch keine Ausgaben in diesem Zeitraum" : "Am meisten am "}{wd.some(Boolean) && ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"][wd.indexOf(Math.max(...wd))]}{wd.some(Boolean) ? ` (${fmtMoney(Math.max(...wd))})` : ""}</small>
         </section></W>
         <W k="einkaufs-positionen" label="Einkaufs-Positionen" w="half"><section className="tile">
           <div className="tilehead"><b>Einkaufs-Positionen</b><small>{items.length} Artikel aus Belegen</small></div>
@@ -16816,7 +16816,8 @@ function KassaEntryWin({ init, kasse, entries, lastCount, docs, onUpload, onScan
     if (!q) return notify?.("Kein Kassenbon-QR erkannt (RKSV/TSE). Tipp: Beleg stattdessen scannen – die KI liest ihn aus.");
     setE((x) => ({ ...x, amount: touched.amount && x.amount ? x.amount : amtStr(q.total), date: touched.date ? x.date : clampDate(q.date), beleg: x.beleg || q.receiptNo || "" }));
     notify?.(`QR-Code gelesen: ${fmtMoney(q.total)}${q.date ? " · " + fmtDate(q.date) : ""}`); };
-  const receipts = (docs || []).filter((d) => !d.trashed).sort((a, b) => (b.documentDate || b.created || "").localeCompare(a.documentDate || a.created || "")).slice(0, 80);
+  // v1.5.0: richtige Feldnamen (Papierkorb und Kontoauszüge ausblenden), das bereits verknüpfte Dokument bleibt immer wählbar
+  const receipts = (docs || []).filter((d) => !d.deletedAt && d.docType !== "Kontoauszug").sort((a, b) => (b.documentDate || b.createdAt || "").localeCompare(a.documentDate || a.createdAt || "")).slice(0, 300);
   const linked = docs?.find((d) => d.id === e.docId);
   const fxOn = (e.fxCur || "EUR") !== "EUR", amt0 = kbR2(String(e.amount).replace(",", ".")), eurV = fxOn ? (e.eurAmt > 0 ? kbR2(e.eurAmt) : toEur(amt0, e.fxCur, e.fx)) : amt0;
   const save = async () => {
@@ -16873,7 +16874,7 @@ function KassaEntryWin({ init, kasse, entries, lastCount, docs, onUpload, onScan
         <small className="muted">Beleg</small>
         <div className="grid2">
           <label>Belegnummer<input value={e.beleg || ""} placeholder="z. B. Rechnungs-Nr." onChange={(ev) => set({ beleg: ev.target.value })} /></label>
-          <label>Dokument verknüpfen<PSelect value={e.docId || ""} onChange={(ev) => set({ docId: ev.target.value || null })}><option value="">– keines –</option>{receipts.map((d) => <option key={d.id} value={d.id}>{fmtDate(d.documentDate || d.created)} · {d.title || d.name}</option>)}</PSelect></label>
+          <label>Dokument verknüpfen<PSelect value={e.docId || ""} onChange={(ev) => set({ docId: ev.target.value || null })}><option value="">– keines –</option>{(e.docId && !receipts.some((d) => d.id === e.docId) ? [...(docs || []).filter((d) => d.id === e.docId), ...receipts] : receipts).map((d) => <option key={d.id} value={d.id}>{fmtDate(d.documentDate || (d.createdAt || "").slice(0, 10))} · {d.title || d.fileName}</option>)}</PSelect></label>
         </div>
         <div className="kbbelegrow">
           <label className="check"><input type="checkbox" checked={!!e.eigen} onChange={(ev) => set({ eigen: ev.target.checked })} /> Eigenbeleg (kein Fremdbeleg vorhanden)</label>

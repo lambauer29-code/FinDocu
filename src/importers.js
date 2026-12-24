@@ -23,6 +23,7 @@ const iso = (y, m, d) => {
   y = Number(y); m = Number(m); d = Number(d);
   if (y < 100) y += y > 70 ? 1900 : 2000;
   if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+  if (new Date(Date.UTC(y, m - 1, d)).getUTCMonth() !== m - 1) return null;   // v1.5.0: 31.02. u. Ä. gibt es nicht
   return `${y}-${pad(m)}-${pad(d)}`;
 };
 
@@ -133,7 +134,10 @@ export function parseCamt(text, DOMParserImpl = globalThis.DOMParser) {
           currency: ccy, counterparty: name, iban, purpose: purpose || txt(kid(d, "AddtlTxInf")) || bookingText, bookingText,
           reference: ref && ref !== "NOTPROVIDED" ? ref : "", ...(mandateRef ? { mandateRef } : {}), ...(/ZZZ/.test(creditorId) ? { creditorId } : {}), kind: "bank" };
       };
-      if (details.length) details.forEach((d) => transactions.push(one(d)));
+      // v1.5.0: Sammelbuchung ohne Einzelbeträge → EINE Buchung mit dem Sammelbetrag (vorher bekam jeder Posten den vollen Betrag)
+      const noAmts = details.length > 1 && !details.every((d) => kid(d, "Amt") || path(d, "AmtDtls/TxAmt/Amt"));
+      if (noAmts) { const f = one(details[0]); transactions.push({ ...f, amount, counterparty: `Sammelbuchung (${details.length} Posten)`, iban: "", purpose: bookingText || details.map((d) => one(d).counterparty).filter(Boolean).slice(0, 6).join(", "), reference: "" }); }
+      else if (details.length) details.forEach((d) => transactions.push(one(d)));
       else transactions.push({ date, valueDate, amount, currency: ccy, counterparty: "", iban: "", purpose: bookingText, bookingText, kind: "bank" });
     }
   }
@@ -171,6 +175,7 @@ export function parseMt940(text) {
       if (!m) continue;
       const amount = parseFloat(m[5].replace(",", ".")) * (m[3].endsWith("D") ? -1 : 1) * (m[3].startsWith("R") ? -1 : 1);
       const vd = parseDate("20" + m[1].slice(0, 2) + "-" + m[1].slice(2, 4) + "-" + m[1].slice(4, 6));
+      if (!vd) continue;   // v1.5.0: ungültiges Datum in :61: → Zeile überspringen statt Absturz
       let bd = vd;
       if (m[2]) { bd = parseDate(vd.slice(0, 4) + "-" + m[2].slice(0, 2) + "-" + m[2].slice(2, 4)); if (bd && vd && bd > vd && +bd.slice(5, 7) === 12 && +vd.slice(5, 7) === 1) bd = (+vd.slice(0, 4) - 1) + bd.slice(4); }
       last = { date: bd || vd, valueDate: vd, amount, currency, counterparty: "", iban: "", purpose: "", bookingText: "", kind: "bank" };
@@ -454,14 +459,14 @@ const norm = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
 /* ---------- Kategorisierung (Regeln, AT-typische Händler) ---------- */
 export const DEFAULT_RULES = [
   [/bankomat|geldautomat|\batm\b|bargeldbehebung|behebung|bargeldauszahlung|cash withdrawal|abhebung/i, "Bargeld"],
-  [/billa|spar\b|eurospar|interspar|hofer|lidl|penny|mpreis|unimarkt|nah ?& ?frisch|dm drogerie|\bdm\b|bipa|müller|metro/i, "Lebensmittel & Haushalt"],
-  [/omv|\bbp\b|shell|eni\b|avanti|turmöl|\bjet\b|öbb|oebb|westbahn|wiener linien|linz ag linien|asfinag|vignette|parken|parkhaus|apcoa|öamtc|arbö|autohaus|kfz|tankstelle/i, "Auto & Mobilität"],
+  [/billa|spar\b|eurospar|interspar|hofer|lidl|penny|mpreis|unimarkt|nah ?& ?frisch|dm drogerie|\bdm\b|bipa|müller drogerie|drogerie müller|müller handels|\bmetro\b/i, "Lebensmittel & Haushalt"],
+  [/omv|\bbp\b|shell|\beni\b|avanti|turmöl|\bjet\b|öbb|oebb|westbahn|wiener linien|linz ag linien|asfinag|vignette|parken|parkhaus|apcoa|öamtc|arbö|autohaus|kfz|tankstelle/i, "Auto & Mobilität"],
   [/netflix|spotify|disney|amazon prime|prime video|youtube|apple\.com|itunes|google \*|steam|playstation|xbox|nintendo|dazn|sky |audible|kino|cineplexx/i, "Freizeit & Abos"],
-  [/\ba1\b|a1 telekom|magenta|drei|hutchison|\bhot\b|yesss|spusu|\bbob\b|liwest|kabelplus/i, "Verträge"],
+  [/\ba1\b|a1 telekom|magenta|drei austria|drei\.at|hutchison|\bhot\b|yesss|spusu|\bbob\b|liwest|kabelplus/i, "Verträge"],
   [/energie ag|linz ag|verbund|wien energie|evn|kelag|salzburg ag|tiwag|energie steiermark|miete|betriebskosten|hausverwaltung|wohnbau|gemeinnützige|neue heimat|gis\b|orf.?beitrag/i, "Wohnen & Energie"],
   [/uniqa|generali|allianz|wiener städtische|grawe|merkur|donau versicherung|helvetia|zurich|zürich|ergo|muki|oberösterreichische versicherung|versicherung/i, "Versicherung"],
   [/finanzamt|\bbmf\b|abgabenkonto/i, "Steuer & Finanzamt"],
-  [/gehalt|lohn|bezug|bezüge|voestalpine|ams\b|arbeitslosen/i, "Lohn & Arbeit"],
+  [/\bgehalt|\blohn\b|\blohnzahlung|\bbezug\b|\bbezüge\b|voestalpine|\bams\b|arbeitslosen/i, "Lohn & Arbeit"],
   [/apotheke|arzt|ordination|ögk|oegk|\bsvs\b|\bbva\b|zahnarzt|optik|spital|klinikum|physio/i, "Gesundheit"],
   [/magistrat|gemeinde|bezirkshauptmannschaft|\bbh\b|stadtamt|land oberösterreich|ooe\.gv|gv\.at/i, "Behörden"],
   [/zinsen|kontoführung|entgelt|spesen|scalable|trade republic|flatex|bitpanda|n26|revolut|paypal/i, "Bank & Finanzen"]
