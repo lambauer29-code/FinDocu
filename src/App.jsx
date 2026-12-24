@@ -50,6 +50,7 @@ const uiPrompt = async (msg, value = "") => uiDialog(msg, { input: true, value }
 const uiAlert = (msg) => uiDialog(msg, { cancel: null });   // Hinweis mit nur „OK“ (läuft weiter, ohne zu blockieren)
 import { latestBalance, parseFile, withIds, categorize, detectRecurring, matchInvoices, portfolio, rowsToTransactions, FIELD_LABELS, counterpartyKey } from "./importers.js";
 import { Glyph } from "./icons.jsx";
+import { loadFontSpecs } from "./fonts.js";
 
 /* ============================================================
    Dokumente – PWA für Dokumente, Verträge & Finanzen
@@ -13500,7 +13501,7 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
           <ul className="small muted">
             <li><b>KI-Auslesen:</b> Das Dokument bzw. der Kontoauszug geht an deinen Server ({NAS.nasApiOn() ? "NAS" : "Vercel"}) und von dort an Claude (Anthropic) – nur, wenn du etwas auslesen lässt.</li>
             <li><b>Adresssuche:</b> Was du in ein Adressfeld tippst, geht an photon.komoot.io; eine eingegebene Postleitzahl an api.zippopotam.us (Ort vorschlagen).</li>
-            <li><b>Schrift:</b> Die Schriftart wird von Google Fonts geladen (Google sieht dabei die IP-Adresse des Geräts).</li>
+            <li><b>Schrift:</b> Die Schriftarten liegen in der App selbst – es wird nichts von Google geladen.</li>
             <li><b>Wechselkurse und Firmenlogos:</b> werden bei Bedarf über deinen Server abgefragt (Währung bzw. Firmenname).</li>
             <li><b>Abgleich:</b> je nach Einstellung mit deiner NAS oder – verschlüsselt – mit deinem Cloud-Speicher.</li>
           </ul>
@@ -15865,9 +15866,8 @@ function applyIcons(st, sz) { if (typeof document === "undefined") return; const
 applyIcons(ls.get("iconStyle", "a"), ls.get("iconSize", 32));
 function applyUiStyle(id) {
   const c = document.documentElement.classList; UI_STYLES.forEach(([k]) => c.remove("sty-" + k)); if (id && id !== "klassisch") c.add("sty-" + id);
-  const st = UI_STYLES.find((x) => x[0] === id); const fam = (st?.[3] || []).map((f) => "family=" + STYLE_FONTS[f]).join("&");
-  let l = document.getElementById("sty-fonts");
-  if (fam) { if (!l) { l = document.createElement("link"); l.id = "sty-fonts"; l.rel = "stylesheet"; document.head.appendChild(l); } const href = `https://fonts.googleapis.com/css2?${fam}&display=swap`; if (l.href !== href) l.href = href; }
+  const st = UI_STYLES.find((x) => x[0] === id);
+  loadFontSpecs((st?.[3] || []).map((f) => STYLE_FONTS[f]));   // v1.5.0: aus der App selbst statt von Google Fonts
 }
 /* ======================= Schriftarten (v0.97.2) ======================= */
 // [id, Name, CSS-Familie, Google-Fonts-Angabe (null = eingebaut/System), Gruppe]
@@ -15898,11 +15898,8 @@ const APP_FONTS = [
 ];
 const fontById = (id) => APP_FONTS.find((f) => f[0] === id);
 function loadFonts(ids, linkId) {
-  const fam = [...new Set(ids)].map(fontById).filter((f) => f?.[3]).map((f) => "family=" + f[3]).join("&");
-  let l = document.getElementById(linkId);
-  if (!fam) { l?.remove(); return; }
-  if (!l) { l = document.createElement("link"); l.id = linkId; l.rel = "stylesheet"; document.head.appendChild(l); }
-  const href = `https://fonts.googleapis.com/css2?${fam}&display=swap`; if (l.href !== href) l.href = href;
+  // v1.5.0: Schriften liegen in der App (src/fonts.js) – kein Abruf bei Google Fonts mehr
+  loadFontSpecs([...new Set(ids)].map(fontById).filter((f) => f?.[3]).map((f) => f[3]));
 }
 function applyAppFonts(design) {
   const r = document.documentElement, body = fontById(design.font), head = design.fontHead === "same" || !design.fontHead ? body : fontById(design.fontHead);
