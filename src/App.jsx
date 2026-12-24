@@ -12924,6 +12924,18 @@ function NasSettings({ notify }) {
   const loadTrash = async () => { try { setTrash(await NAS.nasTrash()); } catch (e) { setErr(e.message); } };
   const restore = async (body, label) => { if (!(await uiAsk(`${label} wiederherstellen?`, { ok: "Wiederherstellen" }))) return; setBusy("Stelle wieder her …");
     try { const r = await NAS.nasTrashRestore(body); notify(`${r.restored} Einträge wiederhergestellt – lade neu …`); await NAS.nasPull(db, {}); setTimeout(() => location.reload(), 700); } catch (e) { setErr(e.message); setBusy(""); } };
+  // v1.5.0: verschlüsseltes Backup am Server
+  const hasBk = (srv?.features || []).includes("backup");
+  const [bk, setBk] = useState(null), [bkPw, setBkPw] = useState(null);   // bkPw: { p1, p2, login }
+  const loadBk = async () => { try { setBk(await NAS.nasBackupStatus()); } catch (e) { setErr(e.message); } };
+  useEffect(() => { if (hasBk && !ro) loadBk(); }, [hasBk, ro]);
+  const saveBkPw = async () => {
+    if (bkPw.p1 !== bkPw.p2) return setErr("Die beiden Backup-Passwörter stimmen nicht überein");
+    setErr(""); setBusy("Lege Backup-Passwort fest …");
+    try { const r = await NAS.nasBackupPassword(bkPw.p1, bkPw.login); setBk(r); setBkPw(null); notify(r.reused ? "Backup-Passwort bestätigt – das vorhandene Backup wird weitergeführt" : "Backup-Passwort festgelegt"); setBusy("Erstes Backup läuft …"); await NAS.nasBackupRun(); await loadBk(); notify("Verschlüsseltes Backup erstellt"); }
+    catch (e) { setErr(e.message); } finally { setBusy(""); }
+  };
+  const runBk = async () => { setErr(""); setBusy("Backup läuft …"); try { const r = await NAS.nasBackupRun(); await loadBk(); notify(`Backup fertig · ${r.added} neue Datei${r.added === 1 ? "" : "en"}`); } catch (e) { setErr(e.message); } finally { setBusy(""); } };
   const trashKind = (c) => ({ docs: "Dokument", tx: "Buchung", "ls:invoices": "Rechnung", "ls:customers": "Kontakt", "ls:kassaEntries": "Kassabuch", "ls:contractList": "Vertrag", "ls:besitz": "Besitz", "ls:articles": "Artikel" }[c] || c.replace(/^ls:/, ""));
   return (
     <section className="bkcard nascard">
@@ -12961,11 +12973,31 @@ function NasSettings({ notify }) {
           <ul className="plain">{devs.devices.map((d) => <li key={d.id}><span>{d.name}{d.id === devs.me ? " (dieses Gerät)" : ""}</span> <small className="muted">zuletzt {d.seen ? new Date(d.seen).toLocaleString("de-AT") : "–"}</small> {d.id !== devs.me && <button className="btn small" onClick={() => removeDev(d)}>Abmelden</button>}</li>)}</ul>
         </details>}
         {srv && !hasTrash && <p className="small warnc">⚠️ Der Server auf der NAS ist älter als diese App (Version {srv.version}). Für Versionsprüfung, Server-Papierkorb und Nummern vom Server bitte den Server aktualisieren (Anleitung: <code>nas-server/ANLEITUNG.md</code>, Abschnitt „Aktualisieren“).</p>}
+        {hasBk && !ro && <div className="nasbk">
+          <b>🔐 Verschlüsseltes Backup</b>
+          {!bk ? <p className="small">⏳ Lade …</p> : !bk.ready ? <>
+            <p className="muted small">Die NAS schreibt jede Nacht ein verschlüsseltes Backup aller Dokumente und Daten in einen eigenen Ordner. Diesen Ordner kann „Cloud Sync“ der Synology zu deinem Cloud-Anbieter hochladen – dort sind nur unlesbare Dateien zu sehen. Anleitung: <code>nas-server/ANLEITUNG.md</code>.</p>
+            {!bkPw && <div className="actions"><button className="btn primary" onClick={() => setBkPw({ p1: "", p2: "", login: "" })}>Backup-Passwort festlegen</button></div>}
+          </> : <>
+            <p className="small">{bk.last ? <>Letztes Backup: <b>{new Date(bk.last.at).toLocaleString("de-AT")}</b> · {bk.last.files} {bk.last.files === 1 ? "Datei" : "Dateien"} im Backup{bk.last.missing ? <b className="neg"> · {bk.last.missing} Dateien fehlen in der Ablage</b> : ""}</> : "Noch kein Backup gelaufen."}</p>
+            {bk.error && <p className="small neg">⚠️ Letzter Lauf fehlgeschlagen: {bk.error}</p>}
+            {bk.last && Date.now() - Date.parse(bk.last.at) > 3 * 864e5 && <p className="small warnc">⚠️ Das letzte Backup ist älter als 3 Tage.</p>}
+            <small className="muted block">Ordner auf der NAS: <code>{bk.folder}</code> · läuft jede Nacht von selbst · alte Stände bleiben {bk.keepDays} Tage</small>
+            {!bkPw && <div className="actions"><button className="btn" disabled={!!busy} onClick={runBk}>Jetzt sichern</button><button className="btn" disabled={!!busy} onClick={() => setBkPw({ p1: "", p2: "", login: "" })}>Backup-Passwort ändern</button></div>}
+          </>}
+          {bkPw && <>
+            <p className="small warnc"><b>Wichtig:</b> Schreib dir das Backup-Passwort auf. Ohne es ist das Backup nicht lesbar, und es lässt sich nicht zurücksetzen.{bk?.ready ? " Mit einem neuen Passwort beginnt ein neues Backup; das bisherige bleibt im Unterordner „alt-…“ mit dem alten Passwort lesbar." : ""}</p>
+            <label>Backup-Passwort (mindestens 10 Zeichen)<input type="password" value={bkPw.p1} onChange={(e) => setBkPw({ ...bkPw, p1: e.target.value })} autoComplete="new-password" /></label>
+            <label>Backup-Passwort wiederholen<input type="password" value={bkPw.p2} onChange={(e) => setBkPw({ ...bkPw, p2: e.target.value })} autoComplete="new-password" /></label>
+            <label>Zur Bestätigung: Server-Passwort<input type="password" value={bkPw.login} onChange={(e) => setBkPw({ ...bkPw, login: e.target.value })} autoComplete="current-password" /></label>
+            <div className="actions"><button className="btn primary" disabled={bkPw.p1.length < 10 || !bkPw.p2 || !bkPw.login || !!busy} onClick={saveBkPw}>Speichern & Backup starten</button><button className="btn" onClick={() => setBkPw(null)}>Abbrechen</button></div>
+          </>}
+        </div>}
         {hasTrash && !ro && <details className="nasdevs" onToggle={(e) => { if (e.currentTarget.open && !trash) loadTrash(); }}><summary>Server-Papierkorb</summary>
           <p className="muted small">Was gelöscht wird, bleibt auf der NAS noch {trash?.days || 30} Tage wiederherstellbar – auch die Dateien (Ordner <code>_Papierkorb</code>).</p>
           {!trash ? <p className="small">⏳ Lade …</p> : !trash.records.length ? <p className="small muted">Der Papierkorb ist leer.</p> : <>
             <div className="actions"><button className="btn small" disabled={!!busy} onClick={() => restore({ since: new Date(Date.now() - 864e5).toISOString() }, "Alles, was in den letzten 24 Stunden gelöscht wurde,")}>Letzte 24 Stunden wiederherstellen</button><button className="btn small" disabled={!!busy} onClick={loadTrash}>Aktualisieren</button></div>
-            <ul className="plain nastrash">{trash.records.slice(0, 200).map((r) => <li key={r.c + r.i}><span className="one"><small className="muted">{trashKind(r.c)}</small> {r.title || r.i}{r.file ? " 📎" : ""}</span> <small className="muted">{r.at ? new Date(r.at).toLocaleString("de-AT") : ""}</small> <button className="btn small" disabled={!!busy} onClick={() => restore({ items: [{ c: r.c, i: r.i }] }, `„${r.title || r.i}“`)}>Zurückholen</button></li>)}</ul>
+            <ul className="plain nastrash">{trash.records.slice(0, 200).map((r) => <li key={r.c + r.i}><span className="one"><small className="muted">{trashKind(r.c)}</small> {r.title || (r.i.startsWith("__") ? "(ganze Liste / Einstellung)" : r.i)}{r.file ? " 📎" : ""}</span> <small className="muted">{r.at ? new Date(r.at).toLocaleString("de-AT") : ""}</small> <button className="btn small" disabled={!!busy} onClick={() => restore({ items: [{ c: r.c, i: r.i }] }, `„${r.title || r.i}“`)}>Zurückholen</button></li>)}</ul>
             {trash.total > 200 && <small className="muted block">… und {trash.total - 200} weitere</small>}
           </>}
         </details>}
@@ -20069,6 +20101,7 @@ label>.vehpick.block{margin-top:6px}
 .synchelp{margin-top:6px}
 .synchelpbody p{margin:6px 0}
 .synchelpbody code{font-size:12px;word-break:break-all}
+.nasbk{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0;display:grid;gap:6px}
 .syncbanner.warn{background:#b91c1c}
 .nastrash li{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}.nastrash li>span{flex:1;min-width:0}
 .syncbanner.nasro{background:#b45309}

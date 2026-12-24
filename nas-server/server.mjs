@@ -13,6 +13,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
+import { pipeline } from "node:stream/promises";
 import { DatabaseSync } from "node:sqlite";
 
 export const VERSION = "1.1.0";
@@ -29,7 +30,10 @@ const ORIGINS = (env.FD_ORIGINS || "https://fido-five.vercel.app,tauri://localho
 const MAX_FILE = +(env.FD_MAX_MB || 200) * 1024 * 1024;
 const EXPORT_HOUR = +(env.FD_EXPORT_HOUR ?? 3);
 const KEEP_DAYS = +(env.FD_KEEP_DAYS || 30);
-const TRASH_DAYS = +(env.FD_TRASH_DAYS || 30);   // Server-Papierkorb: so lange bleiben gelöschte Einträge und Dateien wiederherstellbar
+const TRASH_DAYS = +(env.FD_TRASH_DAYS || 30);
+// v1.1.0: verschlüsseltes Backup. Zielordner am besten ein eigener freigegebener Ordner (anderes Volume/Laufwerk) – den lädt z. B. „Cloud Sync“ der Synology zu einem Cloud-Anbieter hoch.
+const BACKUP_DIR = path.resolve(env.FD_BACKUP || path.join(ROOT, "Backup-verschluesselt"));
+const BACKUP_KEEP = +(env.FD_BACKUP_KEEP_DAYS || 90);   // so lange bleiben Tagesstände und nicht mehr gebrauchte Dateien im Backup   // Server-Papierkorb: so lange bleiben gelöschte Einträge und Dateien wiederherstellbar
 
 const DIR = { sys: path.join(ROOT, "_System"), docs: path.join(ROOT, "Dokumente"), exp: path.join(ROOT, "Export"), bak: path.join(ROOT, "_System", "Sicherung"), cal: path.join(ROOT, "_System", "Kalender"), inbox: path.join(ROOT, "Eingang"), inboxWork: path.join(ROOT, "Eingang", ".wird-importiert"), inboxErr: path.join(ROOT, "Eingang", "Fehler") };
 DIR.trash = path.join(ROOT, "_Papierkorb");
@@ -143,10 +147,75 @@ function scheduleExport() {
   setInterval(() => {
     const now = new Date(), today = now.toLocaleDateString("sv-SE");
     if (now.getHours() === EXPORT_HOUR && !String(metaGet("lastExport") || "").startsWith(today) && (metaGet("lastExportDay") !== today)) {
-      metaSet("lastExportDay", today); runExport(today).then((r) => log("Export", r.folder)).catch((e) => log("Export fehlgeschlagen:", e.message));
+      metaSet("lastExportDay", today); runExport(today).then((r) => log("Export", r.folder)).catch((e) => log("Export fehlgeschlagen:", e.message))
+        .then(() => (bkKey() ? runBackup().then(() => metaSet("lastBackupError", "")).catch((e) => { metaSet("lastBackupError", e.message); log("Backup fehlgeschlagen:", e.message); }) : null));
     }
   }, 60e3).unref();
 }
+
+/* ---------- Verschlüsseltes Backup (AES-256-GCM) ----------
+   <Backup>/findocu-backup.json        Kennung + Salz (kein Schlüssel!)
+   <Backup>/dateien/ab/<sha256>.fdb    jede Dokument-Datei einzeln verschlüsselt, Name = Prüfsumme des Inhalts → nur Neues kommt dazu
+   <Backup>/stand/findocu-<Datum>.db.fdb   verschlüsselter Tagesstand der Datenbank (enthält auch, welche Datei wohin gehört)
+   Dateiformat: "FDB1" + 12 Byte Startwert + verschlüsselte Daten + 16 Byte Prüfwert. Wiederherstellen: node restore.mjs <Backup> <Ziel>
+   Der Schlüssel wird aus dem Backup-Passwort berechnet (scrypt) und liegt nur in _System/backup-key.json (im verschlüsselten DSM-Ordner). */
+const BK_KEYFILE = path.join(DIR.sys, "backup-key.json"), BK_KDF = { N: 32768, r: 8, p: 1, maxmem: 96 * 1024 * 1024 };
+const bkKey = () => { try { return Buffer.from(JSON.parse(fs.readFileSync(BK_KEYFILE, "utf8")).key, "hex"); } catch { return null; } };
+const bkCheck = (key) => crypto.createHmac("sha256", key).update("findocu-backup-check").digest("hex");
+export function setBackupPassword(pw) {
+  const salt = crypto.randomBytes(16), key = crypto.scryptSync(String(pw), salt, 32, BK_KDF);
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const head = path.join(BACKUP_DIR, "findocu-backup.json");
+  // gibt es schon ein Backup mit anderem Schlüssel, wird es beiseitegelegt (bleibt mit dem alten Passwort lesbar) und ein neues begonnen
+  if (fs.existsSync(head)) { let old = {}; try { old = JSON.parse(fs.readFileSync(head, "utf8")); } catch {}
+    const same = old.salt && crypto.scryptSync(String(pw), Buffer.from(old.salt, "hex"), 32, BK_KDF);
+    if (same && bkCheck(same) === old.check) { fs.writeFileSync(BK_KEYFILE, JSON.stringify({ key: same.toString("hex"), at: new Date().toISOString() }), { mode: 0o600 }); return { reused: true }; }
+    const aside = path.join(BACKUP_DIR, "alt-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")); fs.mkdirSync(aside);
+    for (const n of ["findocu-backup.json", "dateien", "stand"]) if (fs.existsSync(path.join(BACKUP_DIR, n))) fs.renameSync(path.join(BACKUP_DIR, n), path.join(aside, n));
+  }
+  fs.writeFileSync(head, JSON.stringify({ app: "FinDocu-Backup", v: 1, kdf: "scrypt", ...BK_KDF, salt: salt.toString("hex"), check: bkCheck(key), created: new Date().toISOString() }, null, 1));
+  fs.writeFileSync(BK_KEYFILE, JSON.stringify({ key: key.toString("hex"), at: new Date().toISOString() }), { mode: 0o600 });
+  return { reused: false };
+}
+async function encFile(key, from, to) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv("aes-256-gcm", key, iv), tmp = to + ".tmp-" + process.pid;
+  await fsp.mkdir(path.dirname(to), { recursive: true });
+  const out = fs.createWriteStream(tmp); out.write(Buffer.concat([Buffer.from("FDB1"), iv]));
+  await pipeline(fs.createReadStream(from), c, out, { end: false });
+  await new Promise((res, rej) => out.end(c.getAuthTag(), (e) => (e ? rej(e) : res())));
+  await fsp.rename(tmp, to);
+}
+let bkRunning = null;
+export function runBackup() { if (!bkRunning) bkRunning = doBackup().finally(() => { bkRunning = null; }); return bkRunning; }
+async function doBackup() {
+  const key = bkKey(); if (!key) throw Object.assign(new Error("Noch kein Backup-Passwort festgelegt"), { code: 409 });
+  const t0 = Date.now(); let added = 0, bytes = 0, missing = 0;
+  const blob = (sha) => path.join(BACKUP_DIR, "dateien", sha.slice(0, 2), sha + ".fdb");
+  const list = [...db.prepare("SELECT id,rel,sha,size FROM files").all().map((f) => ({ ...f, abs: path.join(DIR.docs, f.rel) })), ...db.prepare("SELECT id,trel AS rel,sha,size FROM trashfiles").all().map((f) => ({ ...f, abs: path.join(DIR.trash, f.rel) }))];
+  const wanted = new Set();
+  for (const f of list) {
+    if (!f.sha) continue; wanted.add(f.sha);
+    const to = blob(f.sha); if (fs.existsSync(to)) continue;
+    if (!fs.existsSync(f.abs)) { missing++; log("Backup: Datei fehlt in der Ablage", f.rel); continue; }
+    await encFile(key, f.abs, to); added++; bytes += f.size || 0;
+  }
+  // Tagesstand der Datenbank
+  const stamp = new Date().toLocaleDateString("sv-SE"), snap = path.join(DIR.sys, `backup-stand-${process.pid}.db`);
+  await fsp.rm(snap, { force: true }); db.exec(`VACUUM INTO '${snap.replace(/'/g, "''")}'`);
+  await encFile(key, snap, path.join(BACKUP_DIR, "stand", `findocu-${stamp}.db.fdb`)); await fsp.rm(snap, { force: true });
+  // Aufräumen: alte Tagesstände und Dateien, die seit BACKUP_KEEP Tagen nirgends mehr gebraucht werden
+  const cut = Date.now() - BACKUP_KEEP * 864e5; let pruned = 0;
+  const stands = (await fsp.readdir(path.join(BACKUP_DIR, "stand"))).filter((n) => /^findocu-\d{4}-\d{2}-\d{2}\.db\.fdb$/.test(n)).sort();
+  for (const n of stands.slice(0, -3)) if (Date.parse(n.slice(8, 18)) < cut) { await fsp.rm(path.join(BACKUP_DIR, "stand", n), { force: true }); pruned++; }
+  for (const d of await fsp.readdir(path.join(BACKUP_DIR, "dateien")).catch(() => [])) for (const n of await fsp.readdir(path.join(BACKUP_DIR, "dateien", d)).catch(() => [])) {
+    if (!n.endsWith(".fdb") || wanted.has(n.slice(0, -4))) continue; const p = path.join(BACKUP_DIR, "dateien", d, n);
+    if ((await fsp.stat(p)).mtimeMs < cut) { await fsp.rm(p, { force: true }); pruned++; }
+  }
+  const r = { at: new Date().toISOString(), files: wanted.size, added, bytes, missing, pruned, ms: Date.now() - t0, stand: `findocu-${stamp}.db.fdb` };
+  metaSet("lastBackup", JSON.stringify(r)); log("Backup", JSON.stringify(r));
+  return r;
+}
+const backupStatus = () => { let last = null; try { last = JSON.parse(metaGet("lastBackup") || "null"); } catch {} return { ready: !!bkKey(), folder: BACKUP_DIR, keepDays: BACKUP_KEEP, last, error: metaGet("lastBackupError") || "" }; };
 
 /* ---------- HTTP ---------- */
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -184,7 +253,7 @@ function auth(req) {
 const ROUTES = [];
 const route = (method, re, needAuth, fn) => ROUTES.push({ method, re, needAuth, fn });
 
-route("GET", /^\/nas\/v1\/status$/, false, (req, res) => send(res, 200, { app: "FinDocu-NAS", version: VERSION, setup: !metaGet("pw"), seq: +metaGet("seq") || 0, lastExport: metaGet("lastExport"), features: ["versions", "trash", "counter", "gzip"] }));
+route("GET", /^\/nas\/v1\/status$/, false, (req, res) => send(res, 200, { app: "FinDocu-NAS", version: VERSION, setup: !metaGet("pw"), seq: +metaGet("seq") || 0, lastExport: metaGet("lastExport"), features: ["versions", "trash", "counter", "gzip", "backup"] }));
 
 route("POST", /^\/nas\/v1\/setup$/, false, async (req, res) => {
   if (metaGet("pw")) return fail(res, 409, "Passwort ist schon festgelegt");
@@ -329,6 +398,16 @@ route("DELETE", /^\/nas\/v1\/files\/([\w.-]+)$/, true, async (req, res, dev, m) 
 });
 route("GET", /^\/nas\/v1\/files$/, true, (req, res) => send(res, 200, { files: db.prepare("SELECT id,rel,mime,size,sha,u FROM files ORDER BY rel").all() }));
 route("POST", /^\/nas\/v1\/export$/, true, async (req, res) => send(res, 200, await runExport()));
+// Verschlüsseltes Backup
+route("GET", /^\/nas\/v1\/backup$/, true, (req, res) => send(res, 200, backupStatus()));
+route("POST", /^\/nas\/v1\/backup\/password$/, true, async (req, res) => {
+  const { password, login } = await json(req);
+  if (!checkPw(String(login || ""), metaGet("pw"))) return fail(res, 401, "Server-Passwort falsch");
+  if (!password || String(password).length < 10) return fail(res, 400, "Backup-Passwort: mindestens 10 Zeichen");
+  const r = setBackupPassword(String(password)); metaSet("lastBackupError", "");
+  send(res, 200, { ok: true, ...r, ...backupStatus() });
+});
+route("POST", /^\/nas\/v1\/backup\/run$/, true, async (req, res) => { try { const r = await runBackup(); metaSet("lastBackupError", ""); send(res, 200, r); } catch (e) { if (e.code !== 409) metaSet("lastBackupError", e.message); throw e; } });
 
 
 

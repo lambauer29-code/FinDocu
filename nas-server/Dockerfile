@@ -2,6 +2,7 @@
 FROM node:24-slim
 WORKDIR /app
 COPY server.mjs /app/server.mjs
+COPY restore.mjs /app/restore.mjs
 COPY api/ /app/api/
 ENV FD_ABLAGE=/findocu FD_API=/app/api FD_PORT=8770 FD_HOST=0.0.0.0 FD_WEB=/app/web TZ=Europe/Vienna NODE_NO_WARNINGS=1
 EXPOSE 8770

@@ -88,6 +88,10 @@ export async function nasCounter(k, min = 0) {
   try { return (await call("POST", "/counter", { body: { k, min }, timeout: 10000 })).n; }
   catch (e) { if (e.status === 404) return null; throw e; }   // alter Server ohne Zähler → App zählt wie bisher selbst
 }
+// verschlüsseltes Backup am Server
+export const nasBackupStatus = () => call("GET", "/backup", { timeout: 15000 });
+export const nasBackupPassword = (password, login) => call("POST", "/backup/password", { body: { password, login }, timeout: 30000 });
+export const nasBackupRun = () => call("POST", "/backup/run", { timeout: 30 * 60e3 });
 // Fingerabdruck eines Werts – gleich wie am Server (nas-server/server.mjs)
 export const fp = (s) => { if (s == null) return ""; let h = 0x811c9dc5; for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36) + "." + s.length; };
 

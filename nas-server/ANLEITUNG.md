@@ -59,10 +59,36 @@ Jedes weitere Gerät meldet sich mit dem Passwort an und übernimmt den Stand de
 Sobald ein Gerät verbunden ist, laufen auch KI-Auswertung, Wechselkurse und Kalender-Abo über die NAS (Einstellungen › Verbindung › „Verbindung prüfen“ zeigt es). Vercel wird dann nur noch für die Web-Adresse gebraucht – oder du öffnest FinDocu direkt unter `https://nas.taildd153b.ts.net:8443`.
 
 ## Updates
-`npm run nas:paket` erneut ausführen, Inhalt nach `/docker/findocu` kopieren (ersetzen) › Container Manager › Projekt `findocu` › **Neu starten**. Ein Neubau ist nur nötig, wenn sich die `Dockerfile` ändert.
+`npm run nas:paket` erneut ausführen, Inhalt nach `/docker/findocu` kopieren (ersetzen) › Container Manager › Projekt `findocu` › **Neu starten**.
 
-## Sicherung
-Hyper Backup: den Ordner `FinDocu` mitsichern. Darin sind Datenbank, Dokumente und Exporte.
+Hat sich `docker-compose.yml` oder die `Dockerfile` geändert (z. B. beim Update auf Server 1.1.0 – neuer Backup-Ordner), reicht „Neu starten“ nicht: Projekt **stoppen** › Aktion **Erstellen** (bzw. „Bereinigen“ und danach „Erstellen“). Deine Einträge in `docker-compose.yml` (Claude-Schlüssel!) vorher in die neue Datei übernehmen.
+
+Welche Server-Version läuft, zeigt die App unter Einstellungen › Backup › Eigener Server (NAS). Ist der Server älter als die App, steht dort ein Hinweis.
+
+## Server-Papierkorb (ab Server 1.1.0)
+Was in der App endgültig gelöscht wird, bleibt auf der NAS noch 30 Tage erhalten (`FD_TRASH_DAYS`): die Angaben in der Datenbank, die Dateien im Ordner `FinDocu/_Papierkorb`. Zurückholen: App › Einstellungen › Backup › Eigener Server (NAS) › **Server-Papierkorb**.
+
+Löscht ein Gerät auffällig viel auf einmal (z. B. weil sein Speicher geleert wurde), hält der Server an und die App fragt nach.
+
+## Verschlüsseltes Backup (ab Server 1.1.0)
+Der Server schreibt jede Nacht (nach dem Export) ein verschlüsseltes Backup. Es enthält alle Dokumente und die Datenbank und ist ohne dein Backup-Passwort nicht lesbar (AES-256).
+
+1. **Ordner anlegen:** Systemsteuerung › Freigegebener Ordner › Erstellen › Name `FinDocu-Backup`. Er muss nicht verschlüsselt sein – der Inhalt ist es schon. Am besten auf einem anderen Volume oder einer USB-Platte als `FinDocu`. In `docker-compose.yml` steht dafür `/volume1/FinDocu-Backup:/findocu-backup` (Pfad anpassen, falls anders).
+2. **Backup-Passwort festlegen:** App › Einstellungen › Backup › Eigener Server (NAS) › **Verschlüsseltes Backup**. Mindestens 10 Zeichen. **Schreib es auf** – ohne dieses Passwort ist das Backup wertlos, und es lässt sich nicht zurücksetzen.
+3. **In die Cloud:** Paketzentrum › **Cloud Sync** installieren › Anbieter wählen (OneDrive, Google Drive, Dropbox …) › Lokaler Pfad `FinDocu-Backup` › Synchronisierungsrichtung **Nur lokale Änderungen hochladen** › „Dateien im Zielordner nicht entfernen, wenn sie im Quellordner entfernt werden“ ankreuzen. Die zusätzliche Verschlüsselung von Cloud Sync brauchst du nicht.
+
+Es kommen immer nur neue Dateien dazu, deshalb lädt Cloud Sync nach dem ersten Mal nur wenig hoch. Alte Tagesstände bleiben 90 Tage (`FD_BACKUP_KEEP_DAYS`).
+
+**Wiederherstellen** (z. B. auf einer neuen NAS oder am Mac, Node.js ab 22 nötig):
+
+```
+node restore.mjs /Pfad/zu/FinDocu-Backup /Pfad/zu/leerem/Zielordner
+```
+
+Das Skript fragt das Backup-Passwort ab, prüft jede Datei und legt die Ablage so an, wie der Server sie erwartet (`_System/findocu.db`, `Dokumente/Jahr/Kategorie/…`). Den Zielordner dann als `FinDocu` verwenden und den Container starten. Ein älterer Stand: Datum anhängen, z. B. `… Zielordner 2026-12-01`.
+
+## Sicherung mit Hyper Backup (zusätzlich möglich)
+Hyper Backup kann den Ordner `FinDocu` wie bisher mitsichern. Darin sind Datenbank, Dokumente und Exporte.
 
 ## Wenn etwas nicht geht
 - Container startet nicht: Ist `FinDocu` entsperrt? Steht in `docker-compose.yml` der richtige Pfad (`/volume1/FinDocu`)? Der Pfad steht in File Station › Rechtsklick › Eigenschaften.

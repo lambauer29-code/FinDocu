@@ -28,8 +28,7 @@ ok(fs.existsSync(ABL+"/Dokumente/2026/Rechnungen/2026-03-04 Strom A1 Energie AG.
 ok(fs.readdirSync(ABL+"/"+r.folder).includes("docs.csv")&&fs.readdirSync(ABL+"/_System/Sicherung").length===1,"Export-Dateien + Datenbank-Sicherung vorhanden");
 ok(fs.readFileSync(ABL+"/"+r.folder+"/docs.csv","utf8").includes("Dokumente/2025/Verträge/"),"CSV verweist auf lesbaren Dateipfad");
 // ---- v1.1.0: Versionsprüfung, Papierkorb, Zähler, Löschbremse ----
-const { fp } = await import("./server.mjs").catch(() => ({ fp: null }));
-const FP = fp || ((x)=>{ if (x == null) return ""; let h = 0x811c9dc5; for (let k = 0; k < x.length; k++) { h ^= x.charCodeAt(k); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36) + "." + x.length; });
+const FP = ((x)=>{ if (x == null) return ""; let h = 0x811c9dc5; for (let k = 0; k < x.length; k++) { h ^= x.charCodeAt(k); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36) + "." + x.length; });
 const fb1=JSON.stringify({vehicles:[{id:"v1"}],entries:[]}), fb2=JSON.stringify({vehicles:[{id:"v1"}],entries:[{id:"e1"}]}), fb3=JSON.stringify({vehicles:[{id:"v1"}],entries:[],rem:[1]});
 [s,r]=await j("POST","/records",{changes:[{c:"ls:fbook",i:"__",v:fb1,p:""}]}); ok(s===200&&!r.conflicts.length,"neuer Datensatz mit Fingerabdruck angenommen");
 [s,r]=await j("POST","/records",{changes:[{c:"ls:fbook",i:"__",v:fb2,p:FP(fb1)}]}); ok(!r.conflicts.length,"Änderung auf aktuellem Stand angenommen (iPhone tankt)");
@@ -58,6 +57,22 @@ const many=Array.from({length:60},(_,k)=>({c:"tx",i:"m"+k,v:JSON.stringify({id:"
 [s,r]=await j("POST","/records",{changes:many.map(x=>({c:x.c,i:x.i,v:null})),confirm:true}); ok(s===200,"mit Bestätigung gelöscht");
 [s,r]=await j("POST","/trash/restore",{since:"2000-01-01"}); ok(r.restored>=60,"alles aus dem Papierkorb zurück ("+r.restored+")");
 const gz=await fetch(B+"/records",{headers:{authorization:"Bearer "+T,"accept-encoding":"gzip"}}); ok(gz.headers.get("content-encoding")==="gzip"&&(await gz.json()).records.length>60,"Antwort komprimiert und lesbar");
+// ---- verschlüsseltes Backup + Wiederherstellen ----
+[s,r]=await j("POST","/backup/run"); ok(s===409,"Backup ohne Passwort wird abgelehnt");
+[s,r]=await j("POST","/backup/password",{password:"backup-passwort-1",login:"falsch"}); ok(s===401,"Backup-Passwort setzen braucht das Server-Passwort");
+[s,r]=await j("POST","/backup/password",{password:"backup-passwort-1",login:"geheim123"}); ok(s===200&&r.ready,"Backup-Passwort gesetzt");
+[s,r]=await j("POST","/backup/run"); ok(s===200&&r.added>=1,"Backup gelaufen: "+JSON.stringify(r));
+const BK=ABL+"/Backup-verschluesselt"; const blobs=fs.readdirSync(BK+"/dateien").flatMap(d=>fs.readdirSync(BK+"/dateien/"+d).map(n=>BK+"/dateien/"+d+"/"+n));
+ok(blobs.length>=1&&!blobs.some(f=>fs.readFileSync(f).includes("%PDF"))&&!fs.readFileSync(BK+"/stand/"+r.stand).includes("SQLite format"),"Backup-Dateien sind nicht lesbar (verschlüsselt)");
+ok(!fs.readFileSync(BK+"/findocu-backup.json","utf8").includes('"key"'),"kein Schlüssel im Backup-Ordner");
+[s,r]=await j("POST","/backup/run"); ok(r.added===0,"zweiter Lauf: nichts Neues (nur Änderungen kommen dazu)");
+const { execFileSync } = await import("node:child_process"); const RST=ABL+"-restore"; fs.rmSync(RST,{recursive:true,force:true});
+let outR=""; try { outR=execFileSync(process.execPath,[new URL("./restore.mjs",import.meta.url).pathname,BK,RST],{env:{...process.env,FD_BACKUP_PW:"backup-passwort-1",NODE_NO_WARNINGS:"1"},encoding:"utf8"}); } catch(e){ outR=String(e.stdout)+String(e.stderr); }
+ok(/✓ Fertig/.test(outR),"Wiederherstellen: "+outR.trim().split("\n").find(l=>/Fertig/.test(l)));
+const live=fs.readdirSync(ABL+"/Dokumente",{recursive:true}).filter(n=>/\.pdf$/.test(n)).sort(), back=fs.readdirSync(RST+"/Dokumente",{recursive:true}).filter(n=>/\.pdf$/.test(n)).sort();
+ok(live.length>0&&JSON.stringify(live)===JSON.stringify(back)&&live.every(n=>fs.readFileSync(ABL+"/Dokumente/"+n).equals(fs.readFileSync(RST+"/Dokumente/"+n))),"wiederhergestellte Dokumente sind identisch ("+back.length+")");
+let outW=""; try { execFileSync(process.execPath,[new URL("./restore.mjs",import.meta.url).pathname,BK,RST+"2"],{env:{...process.env,FD_BACKUP_PW:"falsch",NODE_NO_WARNINGS:"1"},encoding:"utf8",stdio:"pipe"}); } catch(e){ outW=String(e.stderr); }
+ok(/passt nicht/.test(outW),"falsches Backup-Passwort wird erkannt");
 const T1=T; T=""; [s,r]=await j("POST","/login",{password:"falsch"}); ok(s===401,"falsches Passwort");
 [s,r]=await j("POST","/login",{password:"geheim123",device:"iPhone"}); ok(s===200,"Login 2. Gerät"); T=r.token;
 [s,r]=await j("GET","/devices"); ok(r.devices.length===2,"2 Geräte");

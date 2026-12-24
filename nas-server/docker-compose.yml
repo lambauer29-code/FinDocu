@@ -14,6 +14,11 @@ services:
       - FD_EXPORT_HOUR=3
       # wie viele Tage Exporte und Datenbank-Sicherungen aufgehoben werden
       - FD_KEEP_DAYS=30
+      # Server-Papierkorb: so viele Tage bleibt Gelöschtes wiederherstellbar (Ordner _Papierkorb)
+      - FD_TRASH_DAYS=30
+      # verschlüsseltes Backup: Zielordner im Container (siehe volumes) und wie lange alte Stände bleiben
+      - FD_BACKUP=/findocu-backup
+      - FD_BACKUP_KEEP_DAYS=90
       # KI-Auswertung (Claude) läuft auf der NAS – Schlüssel von console.anthropic.com
       - ANTHROPIC_API_KEY=sk-ant-…hier-eintragen…
       - CLAUDE_MODEL=claude-sonnet-5-5
@@ -24,8 +29,12 @@ services:
     volumes:
       # verschlüsselter freigegebener Ordner „FinDocu“ – Datenbank, Dokumente, Exporte
       - /volume1/FinDocu:/findocu
+      # verschlüsseltes Backup – eigener freigegebener Ordner „FinDocu-Backup“ (muss nicht verschlüsselt sein, der Inhalt ist es schon).
+      # Diesen Ordner lädt „Cloud Sync“ der Synology zu deinem Cloud-Anbieter hoch (Anleitung, Abschnitt „Verschlüsseltes Backup“).
+      - /volume1/FinDocu-Backup:/findocu-backup
       # Programm direkt aus dem Ordner: Update = Datei ersetzen + Container neu starten
       - ./server.mjs:/app/server.mjs:ro
+      - ./restore.mjs:/app/restore.mjs:ro
       # KI-Funktionen (Ordner api/ aus dem Repo)
       - ./api:/app/api:ro
       # optional: Web-Oberfläche (Inhalt von dist/) – dann ist FinDocu direkt unter der NAS-Adresse erreichbar
