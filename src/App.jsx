@@ -13488,6 +13488,15 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
           <span><b>Geldbeträge anzeigen</b><small className="muted block">Aus = alle Beträge werden als „€ •••“ verdeckt (z. B. wenn jemand mitschaut). Schnell umschalten auch mit dem Augen-Symbol oben rechts.</small></span>
           <input type="checkbox" className="switch" checked={!hideAmounts} onChange={(e) => setHideAmounts(!e.target.checked)} />
         </label>
+        <details className="privnote"><summary>Welche Daten verlassen dieses Gerät?</summary>
+          <ul className="small muted">
+            <li><b>KI-Auslesen:</b> Das Dokument bzw. der Kontoauszug geht an deinen Server ({NAS.nasApiOn() ? "NAS" : "Vercel"}) und von dort an Claude (Anthropic) – nur, wenn du etwas auslesen lässt.</li>
+            <li><b>Adresssuche:</b> Was du in ein Adressfeld tippst, geht an photon.komoot.io; eine eingegebene Postleitzahl an api.zippopotam.us (Ort vorschlagen).</li>
+            <li><b>Schrift:</b> Die Schriftart wird von Google Fonts geladen (Google sieht dabei die IP-Adresse des Geräts).</li>
+            <li><b>Wechselkurse und Firmenlogos:</b> werden bei Bedarf über deinen Server abgefragt (Währung bzw. Firmenname).</li>
+            <li><b>Abgleich:</b> je nach Einstellung mit deiner NAS oder – verschlüsselt – mit deinem Cloud-Speicher.</li>
+          </ul>
+        </details>
       </SetSec></>,
     "watch": <><SetSec id="watch" title="Überwachter Ordner"><FolderWatchSettings /></SetSec></>,
     "import": <><SetSec id="import" title="Umsätze importieren">
@@ -21618,5 +21627,7 @@ html[data-theme="light"] nav .accitem .ab.pos,html[data-theme="light"] nav .ab.p
 
 /* D13: „bezahlt 24.12.2026“ passt in die Spalte „Fällig“ (vorher abgeschnitten) */
 .ctab .ccell.c-due .muted{font-size:.84em;letter-spacing:0}
+
+.privnote{margin-top:12px}.privnote>summary{cursor:pointer;font-weight:600}.privnote ul{margin:8px 0 0;padding-left:18px;display:grid;gap:6px}
 
 `;
