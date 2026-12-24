@@ -4,6 +4,7 @@ import { createRequire } from "node:module"; import fs from "node:fs"; import pa
 const repo = process.argv[2]; const req = createRequire(repo + "/package.json");
 const parser = req("@babel/parser"); const traverse = req("@babel/traverse").default;
 const src = execSync("git show HEAD:src/App.jsx", { cwd: repo, maxBuffer: 1 << 28 }).toString();
+if (src.includes("const __PARTS = {")) { console.log("App.jsx ist bereits aufgeteilt (src/parts). Dieses Werkzeug war für die einmalige Aufteilung in v1.5.0 – Änderungen jetzt direkt in src/parts/*.jsx machen."); process.exit(0); }
 const CFG = JSON.parse(fs.readFileSync(new URL("./parts.json", import.meta.url)));
 const MIN_LAZY = CFG.minLazyLines || 60;
 const ast = parser.parse(src, { sourceType: "module", plugins: ["jsx"] });
