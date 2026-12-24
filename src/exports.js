@@ -16,7 +16,8 @@ const pdfNum = (v, money) => (typeof v === "number" && isFinite(v) ? (money || !
 /* ---------- CSV (Excel-tauglich: Semikolon, BOM, Komma-Dezimal) ---------- */
 export function csvBlob(head, rows) {
   const money = head.map(isMoneyCol);
-  const esc = (v, i) => { const s = cellTxt(v, money[i]); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  // v1.5.0: Text, der mit = + @ beginnt, würde Excel als Formel ausführen (z. B. ein Verwendungszweck aus der Bank) → als Text kennzeichnen
+  const esc = (v, i) => { let s = cellTxt(v, money[i]); if (typeof v === "string" && /^[=+@\t]/.test(s)) s = "'" + s; return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return new Blob(["﻿" + [head, ...rows].map((r) => r.map((v, i) => esc(v, i)).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
 }
 export const downloadCsv = (name, head, rows) => saveBlob(csvBlob(head, rows), name);
@@ -68,7 +69,9 @@ export async function zipBlob(files) {
 
 /* ---------- PDF-Tabelle (A4, mehrseitig) ---------- */
 const WIN = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
-const safe = (t) => String(t ?? "").replace(/[   ]/g, " ").replace(/[‐‑]/g, "-").replace(/⠿|[←-⇿]/g, "").split("").map((c) => (c.charCodeAt(0) < 256 || WIN.includes(c) ? c : c === "\t" ? " " : "")).join("");
+// v1.5.0: Buchstaben, die die PDF-Standardschrift nicht kennt (ř, č, ł, ő …), werden zum Grundbuchstaben statt zu verschwinden („Dvořák“ → „Dvorák“)
+const asciiBase = (c) => { const m = { "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ı": "i" }[c]; if (m) return m; const n = c.normalize("NFD")[0]; return n && n !== c && n.charCodeAt(0) < 256 ? n : ""; };
+const safe = (t) => String(t ?? "").replace(/[   ]/g, " ").replace(/[‐‑]/g, "-").replace(/⠿|[←-⇿]/g, "").split("").map((c) => (c.charCodeAt(0) < 256 || WIN.includes(c) ? c : c === "\t" ? " " : asciiBase(c))).join("");
 /**
  * opts: { title, subtitle, columns: [{ label, w (Anteil), align: "left"|"right" }], rows: [[...]], totals?: [...],
  *         sections?: [{ heading, rows, totals }], kpis?: [[label, value]], note?, landscape?, accent? }

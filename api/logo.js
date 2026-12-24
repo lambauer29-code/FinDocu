@@ -56,7 +56,8 @@ export default async function handler(req, res) {
   const map = new Map((r.data?.items || []).map((x) => [x.n, x.domain]));
   const results = await Promise.all(items.map(async (x, i) => {
     const domain = (map.get(i + 1) || "").trim().toLowerCase();
-    if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return { key: x.key, domain: null, logo: null };
+    // v1.5.0: nur öffentliche Websites abrufen – keine Namen aus dem eigenen Netz (der Server steht bei NAS-Betrieb im Heimnetz)
+    if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain) || /\.(local|lan|home|internal|intranet|localdomain|corp|arpa|test|invalid|localhost)$/.test(domain) || /(^|\.)ts\.net$/.test(domain)) return { key: x.key, domain: null, logo: null };
     return { key: x.key, domain, logo: await iconFor(domain) };
   }));
   res.json({ results });

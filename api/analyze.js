@@ -112,7 +112,7 @@ export default async function handler(req, res) {
   if (token && req.headers["x-app-token"] !== token) {
     return res.status(401).json({ error: "Falscher App-Token (Einstellungen prüfen)" });
   }
-  if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ error: "ANTHROPIC_API_KEY fehlt in Vercel – unter Settings → Environment Variables eintragen und danach neu deployen" });
+  if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ error: "ANTHROPIC_API_KEY fehlt am Server (Vercel: Settings → Environment Variables, danach neu deployen · NAS: in docker-compose.yml eintragen und das Projekt neu erstellen)" });
 
   const { data, mediaType, categories, today, groups, company, person, itemCategories, subCategories } = req.body || {};
   const subTxt = subCategories && typeof subCategories === "object" ? Object.entries(subCategories).filter(([, l]) => Array.isArray(l) && l.length).map(([c, l]) => `${c}: ${l.slice(0, 20).join(", ")}`).join("\n").slice(0, 3000) : "";
