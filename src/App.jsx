@@ -2332,6 +2332,14 @@ export default function App() {
 }
 function AppMain() {
   const [docs, setDocs] = useState([]);
+  // v1.5.0 (D11): merkt die Scroll-Richtung – der Plus-Knopf am Handy weicht beim Runterscrollen aus
+  useEffect(() => {
+    const last = new WeakMap(); let lastWin = 0;
+    const h = (e) => { const el = e.target === document ? null : e.target; const y = el ? el.scrollTop : window.scrollY; const prev = el ? last.get(el) ?? y : lastWin; if (el) last.set(el, y); else lastWin = y;
+      if (el && el.clientHeight < innerHeight * 0.5) return;   // kleine Listen/Auswahlfelder zählen nicht
+      if (y <= 8 || y < prev - 6) document.documentElement.classList.remove("scrolldown"); else if (y > prev + 6) document.documentElement.classList.add("scrolldown"); };
+    addEventListener("scroll", h, { passive: true, capture: true }); return () => removeEventListener("scroll", h, { capture: true });
+  }, []);
   const [tab, setTab] = useState("home");
   // v1.0.29: iPhone – nach dem Wechsel von einer gescrollten Seite auf eine kürzere blieb die alte Scroll-Position stehen,
   // dadurch rutschten die festen Elemente (Leiste unten, ＋, Zurück) nach oben. Beim Reiterwechsel nach oben, und kürzere Seiten zurückstellen.
@@ -21629,5 +21637,10 @@ html[data-theme="light"] nav .accitem .ab.pos,html[data-theme="light"] nav .ab.p
 .ctab .ccell.c-due .muted{font-size:.84em;letter-spacing:0}
 
 .privnote{margin-top:12px}.privnote>summary{cursor:pointer;font-weight:600}.privnote ul{margin:8px 0 0;padding-left:18px;display:grid;gap:6px}
+
+/* D10: Zurück-Knopf unten links auf Höhe des Plus-Knopfs (vorher links in der Bildschirmmitte über dem Inhalt) */
+@media (max-width:900px){.floatback{bottom:calc(var(--navgap,96px) - 12px)!important;width:46px!important;height:46px!important}html.jpopen .floatback{bottom:calc(var(--jpsh,40vh) + 14px)!important}}
+/* D11: Plus-Knopf kleiner; beim Runterscrollen weicht er aus, beim Hochscrollen kommt er wieder */
+@media (max-width:900px){.fab{width:46px!important;height:46px!important;font-size:24px!important;transition:transform .22s,opacity .22s}html.scrolldown .fab:not(.open){transform:translateY(140px);opacity:0;pointer-events:none}}
 
 `;
