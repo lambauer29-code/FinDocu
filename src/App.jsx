@@ -645,6 +645,9 @@ async function idb(store, mode, fn) {
 }
 // v1.2.0: mit NAS-Server – Änderungen werden gemerkt und sofort hochgeladen; NAS weg → nur lesen
 const RO = () => NAS.nasReadOnly();
+// v1.5.0: Hinweistexte nennen den Server, der wirklich antwortet (NAS oder Vercel)
+const srvWo = () => (NAS.nasApiOn() ? "auf der NAS (docker-compose.yml)" : "in Vercel");
+const srvNeu = () => (NAS.nasApiOn() ? "den FinDocu-Server auf der NAS aktualisieren" : "neue Version in Vercel veröffentlichen");
 const isQuotaErr = (e) => !!e && (e.name === "QuotaExceededError" || e.code === 22 || e.code === 1014 || /quota|exceeded/i.test(String(e.name) + String(e.message)));
 const saveErrText = (e) => (e?.readOnly ? "NAS nicht erreichbar, nur lesen" : isQuotaErr(e) ? "der Speicher dieses Geräts ist voll" : e?.message || String(e));
 const mark = (col) => { ACT.dirty = true; ACT.nasDirty = true; if (col) ACT.nasCols[col] = true; };
@@ -721,7 +724,7 @@ async function fetchFx(cur, date) {
   const future = d > new Date().toLocaleDateString("sv-SE");
   const r = await fetch(`/api/fx?cur=${cur}&date=${future ? "latest" : d}`, { headers: { "x-app-token": ls.get("appToken", "") } }).catch(() => null);
   if (!r) throw new Error("Keine Verbindung"); const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(r.status === 404 && !j.error ? "Kurs-Abruf auf dem Server nicht gefunden – neue Version in Vercel veröffentlichen" : j.error || "Kurs nicht abrufbar");
+  if (!r.ok) throw new Error(r.status === 404 && !j.error ? "Kurs-Abruf auf dem Server nicht gefunden – " + srvNeu() : j.error || "Kurs nicht abrufbar");
   const v = { rate: j.rate, date: j.date || d, source: j.source || "EZB" };
   if (!future) { const n = { ...ls.get("fxCache", {}), [k]: v }, ks = Object.keys(n); for (const x of ks.slice(0, Math.max(0, ks.length - 500))) delete n[x]; ls.set("fxCache", n); }
   return v;
@@ -7288,9 +7291,9 @@ function CalSyncSheet({ sync, setSync, items, token, onClose, notify, calName, w
       {!sync.on ? <>
         {what !== "Fristen" ? <p>FinDocu stellt deine {what} als <b>Kalender-Abo</b> bereit. Apple Kalender, Google oder Outlook holen Änderungen dann selbst ab – neue oder erledigte Termine werden automatisch übernommen.</p> :
         <p>FinDocu stellt deine Fristen als <b>Kalender-Abo</b> bereit. Apple Kalender (iPhone, iPad, Mac) holt Änderungen dann selbst ab – neue Bons, Zahlungsfristen, Garantie- und Kündigungstermine erscheinen automatisch.</p>}
-        <p className="muted small">Die Fristen werden dafür verschlüsselt übertragen und in deinem Vercel-Speicher unter einem geheimen Link abgelegt. Wer den Link kennt, kann die Termine sehen – nicht weitergeben.</p>
+        <p className="muted small">Die Fristen werden dafür verschlüsselt übertragen und {NAS.nasApiOn() ? "auf deiner NAS" : "in deinem Vercel-Speicher"} unter einem geheimen Link abgelegt.{NAS.nasApiOn() ? " Der Link ist nur erreichbar, solange das Gerät mit dem Kalender im Tailscale-Netz ist. Ein früher über Vercel eingerichtetes Abo wird nicht mehr aktualisiert – dort bitte den neuen Link eintragen." : ""} Wer den Link kennt, kann die Termine sehen – nicht weitergeben.</p>
         {err && <div className="healthbox"><p className="red">✕ {err}</p>
-          {/Blob/.test(err) && <ol className="small steps">
+          {/Blob/.test(err) && !NAS.nasApiOn() && <ol className="small steps">
             <li>vercel.com → dein Projekt → <b>Storage</b> → <b>Create</b> → <b>Blob</b> (kostenlos)</li>
             <li>Speicher mit dem Projekt verbinden („Connect Project“) – die Variable <code>BLOB_READ_WRITE_TOKEN</code> wird automatisch gesetzt</li>
             <li>Unter <b>Deployments</b> → ⋯ → <b>Redeploy</b>, dann hier nochmal „Einrichten“</li>
@@ -9745,7 +9748,7 @@ function StmtImportWin({ file, accounts, txs, getTxs, importTxs, saveDoc, update
       <p className="muted small one">📄 {file.name}</p>
       {st.step === "read" && <div className="dpload">Claude liest den Auszug aus …</div>}
       {st.step === "work" && <div className="dpload">{st.msg}</div>}
-      {st.step === "error" && <div className="lookbox err">Fehler: {st.err}<br /><small className="muted">Für das Auslesen braucht es den Claude-Schlüssel in Vercel und den App-Token.</small></div>}
+      {st.step === "error" && <div className="lookbox err">Fehler: {st.err}<br /><small className="muted">Für das Auslesen braucht es den Claude-Schlüssel {srvWo()}{NAS.nasApiOn() ? "" : " und den App-Token"}.</small></div>}
       {st.step === "review" && (<>
         <div className="lookbox ok">{st.lines.length} Buchungen erkannt · {fmtDate(st.lines[0].date)} – {fmtDate(st.lines[st.lines.length - 1].date)}{st.inst ? " · " + st.inst : ""}</div>
         <label>Konto<PSelect value={accId} onChange={(e) => setAccId(e.target.value)}>{bankAccs.map((a) => <option key={a.id} value={a.id}>{a.name}{a.use ? ` (${a.use === "firma" ? "Firma" : a.use === "gemischt" ? "privat & Firma" : "privat"})` : ""}</option>)}</PSelect></label>
@@ -10754,7 +10757,7 @@ async function stbAiCall(body) {
   const r = await fetch("/api/tax", { method: "POST", headers: { "content-type": "application/json", "x-app-token": ls.get("appToken", "") }, body: JSON.stringify(body) }).catch(() => null);
   if (!r) throw new Error("Keine Verbindung – bist du online?");
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(r.status === 404 ? "KI-Funktion auf dem Server nicht gefunden – bitte neue Version in Vercel veröffentlichen" : j.error || "KI-Fehler " + r.status);
+  if (!r.ok) throw new Error(r.status === 404 ? "KI-Funktion auf dem Server nicht gefunden – bitte " + srvNeu() : j.error || "KI-Fehler " + r.status);
   return j;
 }
 const aiNum = (v, lo, hi) => (typeof v === "number" && isFinite(v) && v >= lo && v <= hi ? v : null);
@@ -12736,7 +12739,7 @@ function AppLockSettings({ notify }) {
       <button className="btn" onClick={() => { reset(); setMode("change"); }}>Passwort ändern</button>
     </div>}
     {on && !mode && <BioSettings notify={notify} />}
-    <p className="muted small">Hinweis: Die Sperre schützt vor neugierigen Blicken auf diesem Gerät. Gespeichert wird nur ein Prüfwert (PBKDF2-SHA-256), nicht das Passwort. Passwort vergessen? {isMacApp ? <>Dann FinDocu beenden, im Finder den Ordner „Library/WebKit/at.findocu.app“ in deinem Benutzerordner löschen und ein Backup zurückspielen.</> : isWinApp ? <>Dann FinDocu beenden, den Ordner „%LOCALAPPDATA%\at.findocu.app“ löschen und ein Backup zurückspielen.</> : <>Dann die Website-Daten im Browser löschen und ein Backup zurückspielen.</>}</p>
+    <p className="muted small">Hinweis: Die Sperre schützt vor neugierigen Blicken auf diesem Gerät. Gespeichert wird nur ein Prüfwert (PBKDF2-SHA-256), nicht das Passwort. Passwort vergessen? {NAS.nasOn() ? <>Mit NAS liegen deine Daten am Server: die App-Daten auf diesem Gerät löschen und danach neu mit der NAS verbinden (Server-Passwort). </> : null}{NAS.nasOn() ? null : isMacApp ? <>Dann FinDocu beenden, im Finder den Ordner „Library/WebKit/at.findocu.app“ in deinem Benutzerordner löschen und ein Backup zurückspielen.</> : isWinApp ? <>Dann FinDocu beenden, den Ordner „%LOCALAPPDATA%\at.findocu.app“ löschen und ein Backup zurückspielen.</> : <>Dann die Website-Daten im Browser löschen und ein Backup zurückspielen.</>}</p>
   </>);
 }
 
@@ -13088,7 +13091,7 @@ function SyncSettings({ notify }) {
           {PROVIDER_LIST.map(([id, l, sub]) => (
             <button key={id} className="syncpbtn" disabled={!!busy} onClick={() => connect(id)}>
               <ProvIcon id={id} /><b>{l}</b><small>{sub}</small>
-              {missing(id) && <em className="syncwarn">in Vercel noch nicht eingerichtet</em>}
+              {missing(id) && <em className="syncwarn">{NAS.nasApiOn() ? "auf der NAS noch nicht eingerichtet" : "in Vercel noch nicht eingerichtet"}</em>}
             </button>))}
         </div>
         {conf && Object.keys(conf).length === 0 && <p className="muted small">Hinweis: Die Anbieter-Liste vom Server konnte nicht geladen werden – ist das App-Token unter Einstellungen → Verbindung eingetragen?</p>}
@@ -13152,14 +13155,14 @@ function SyncSettings({ notify }) {
       <details className="syncicons"><summary className="link">🎨 Eigene Symbole für die Anbieter</summary>
         <IconSlotEditor storeKey="provIcons" round={false} slots={PROVIDER_LIST.map(([id, l]) => [id, l, <ProvIcon id={id} size={30} />, null])} hint="Eigenes Bild (PNG, JPG, SVG) oder Emoji je Anbieter – ersetzt das Standard-Symbol überall in der App." />
       </details>
-      <button className="link synchelp" onClick={() => setHelp(!help)}>{help ? "▾" : "▸"} Einrichtung der Anbieter (einmalig in Vercel)</button>
+      <button className="link synchelp" onClick={() => setHelp(!help)}>{help ? "▾" : "▸"} Einrichtung der Anbieter (einmalig {NAS.nasApiOn() ? "auf der NAS" : "in Vercel"})</button>
       {help && <div className="muted small synchelpbody">
         <p><b>Weiterleitungs-Adresse</b> für alle Anbieter: <code>{location.origin}/oauth-callback.html</code></p>
         <p><b>OneDrive:</b> portal.azure.com → „App-Registrierungen“ → Neue Registrierung · Kontotypen „Konten in einem beliebigen Organisationsverzeichnis und persönliche Microsoft-Konten“ · Plattform „Web“ mit obiger Adresse · unter „Zertifikate &amp; Geheimnisse“ ein Geheimnis anlegen · API-Berechtigungen: Microsoft Graph → Delegiert → <code>Files.ReadWrite.AppFolder</code>, <code>offline_access</code>. In Vercel: <code>MS_CLIENT_ID</code> (Anwendungs-ID) und <code>MS_CLIENT_SECRET</code>.</p>
         <p><b>Google Drive:</b> console.cloud.google.com → neues Projekt → „Google Drive API“ aktivieren → OAuth-Zustimmungsbildschirm (extern, Bereich <code>…/auth/drive.appdata</code>, danach „App veröffentlichen“, sonst läuft die Anmeldung nach 7 Tagen ab) → Anmeldedaten → OAuth-Client „Webanwendung“ mit obiger Weiterleitungs-Adresse. In Vercel: <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>.</p>
         <p><b>Dropbox:</b> dropbox.com/developers/apps → Create app → „Scoped access“ + „App folder“ → Permissions: <code>files.content.write</code>, <code>files.content.read</code> → Redirect URI eintragen. In Vercel: <code>DROPBOX_APP_KEY</code> (kein Secret nötig).</p>
         <p><b>MEGA:</b> nichts einzurichten – Anmeldung mit E-Mail und Passwort direkt hier.</p>
-        <p>Danach in Vercel unter Deployments → ⋯ → Redeploy, damit die neuen Variablen gelten.</p>
+        {NAS.nasApiOn() ? <p><b>Mit NAS:</b> Die genannten Werte gehören statt in Vercel in die Datei <code>docker-compose.yml</code> auf der NAS (Abschnitt environment). Danach das Projekt im Container Manager neu erstellen.</p> : <p>Danach in Vercel unter Deployments → ⋯ → Redeploy, damit die neuen Variablen gelten.</p>}
       </div>}
     </section>
   );
@@ -13600,9 +13603,9 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
               <p className={health.claudeKey ? "ok" : "red"}>{health.claudeKey ? "✓ NAS-Server " + health.version + " – Claude-Schlüssel ist hinterlegt (" + health.model + ")" : "✕ ANTHROPIC_API_KEY fehlt auf der NAS – in docker-compose.yml eintragen und Container neu starten"}</p>
               <p className={health.tokenOk ? "ok" : "red"}>{health.tokenOk ? "✓ Gerät ist an der NAS angemeldet" : "✕ Nicht angemeldet – unter Backup → Eigener Server (NAS) anmelden"}</p>
             </> : <>
-              <p className={health.key ? "ok" : "red"}>{health.key ? "✓ Claude-API-Key ist in Vercel hinterlegt" : "✕ ANTHROPIC_API_KEY fehlt in Vercel"}</p>
+              <p className={health.key ? "ok" : "red"}>{health.key ? `✓ Claude-API-Key ist ${srvWo()} hinterlegt` : `✕ ANTHROPIC_API_KEY fehlt ${srvWo()}`}</p>
               <p className={health.tokenOk ? "ok" : "red"}>{!health.tokenRequired ? "⚠︎ Kein APP_TOKEN gesetzt – jeder mit der URL könnte deinen Key nutzen" : health.tokenOk ? "✓ App-Token stimmt" : "✕ App-Token stimmt nicht mit APP_TOKEN in Vercel überein"}</p>
-              {(!health.key || (health.tokenRequired && !health.tokenOk)) && <p className="muted small">Vercel → Projekt → Settings → Environment Variables eintragen, danach unter Deployments → ⋯ → Redeploy (neue Variablen gelten erst nach einem neuen Deployment).</p>}
+              {(!health.key || (health.tokenRequired && !health.tokenOk)) && <p className="muted small">{NAS.nasApiOn() ? "Mit NAS: den Schlüssel in der Datei docker-compose.yml auf der NAS eintragen (ANTHROPIC_API_KEY) und das Projekt im Container Manager neu erstellen." : "Vercel → Projekt → Settings → Environment Variables eintragen, danach unter Deployments → ⋯ → Redeploy (neue Variablen gelten erst nach einem neuen Deployment)."}</p>}
             </>}
           </div>
         )}
@@ -15544,7 +15547,7 @@ function ContactSourcesWin({ onPicked, onVcf, onClose }) {
           <span className="grow"><b>{title}</b><small className="muted block">{busy === id ? "Kontakte werden geladen …" : !on ? "Noch nicht eingerichtet – Anleitung anzeigen" : conn[id] ? `Verbunden · ${who}` : `Mit deinem ${who} anmelden · nur Lesen`}</small></span>
         </button>
         {on && conn[id] && !busy && <button className="link small" onClick={async () => { await logoutContacts(id); refresh(); }}>Abmelden</button>}
-        {help === id && <ol className="small ctsrchelp">{(on ? [`Die Anmeldung funktioniert, aber ${title} gibt die Kontakte nicht frei:`, ...CT_HELP[id]] : [`${title} nutzt dieselbe App-Anmeldung wie die Cloud-Synchronisierung (${id === "mscontacts" ? "OneDrive" : "Google Drive"}) – diese ist in Vercel noch nicht hinterlegt.`, ...CT_HELP[id]]).map((t, i) => <li key={i}>{t}</li>)}</ol>}
+        {help === id && <ol className="small ctsrchelp">{(on ? [`Die Anmeldung funktioniert, aber ${title} gibt die Kontakte nicht frei:`, ...CT_HELP[id]] : [`${title} nutzt dieselbe App-Anmeldung wie die Cloud-Synchronisierung (${id === "mscontacts" ? "OneDrive" : "Google Drive"}) – diese ist ${srvWo()} noch nicht hinterlegt.`, ...CT_HELP[id]]).map((t, i) => <li key={i}>{t}</li>)}</ol>}
       </div>
     );
   };
