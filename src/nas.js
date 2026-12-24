@@ -6,7 +6,7 @@
    - Server nicht erreichbar → nur lesen (Änderungen werden abgelehnt, Banner).
    - Dateien (PDFs/Fotos) liegen auf der NAS und werden bei Bedarf geladen und lokal zwischengespeichert.
    ============================================================ */
-import { SKIP, snapshot, applyCollection, kvGet, kvSet, defaultDeviceName } from "./sync.js";
+import { SKIP, snapshot, applyCollection, kvGet, kvSet, defaultDeviceName, lsSig } from "./sync.js";
 
 const KEY = "nasCfg";
 export const nasCfg = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null") || {}; } catch { return {}; } };
@@ -179,11 +179,25 @@ export const nasPull = once(async (db, { onStep = () => {}, replace = false, can
 });
 
 /* Schieben: eigene Änderungen sofort an den Server. Fremde Änderungen werden nur gemeldet (pending). */
-export const nasPush = once(async (db, { onStep = () => {}, all = false, confirmDeletes = false } = {}) => {
+/* v1.5.0 (Abgleich nur für Geändertes):
+   light = seit dem letzten Senden wurde hier nichts geändert → nur am Server nach fremden Änderungen fragen, den eigenen Bestand nicht durchgehen
+   only  = { docs, tx }: nur diese großen Tabellen wurden geändert – die anderen werden weder gelesen noch verglichen (Einstellungen immer) */
+let lastSig = "";
+export const nasPush = once(async (db, { onStep = () => {}, all = false, confirmDeletes = false, light = false, only = null } = {}) => {
   if (!nasOn() || paused) return { up: 0 };
-  const c = nasCfg(); const base = (await loadBase()) || { data: {}, files: {} };
+  const c = nasCfg();
   if (c.massDelete && !confirmDeletes) return { up: 0, massDelete: c.massDelete };   // wartet auf die Antwort des Nutzers
-  const L = await snapshot(db), changes = [], changedDocs = new Set();
+  const sig = lsSig();
+  if (light && !all && !confirmDeletes && c.seq && sig === lastSig) {
+    const base = (await loadBase()) || { data: {}, files: {} };
+    const remote = await call("GET", "/records?since=" + c.seq, { timeout: 30000 });
+    const foreign = remote.records.filter((r) => dataKey(r.c) && (r.d ? base.data[r.c]?.[r.i] !== undefined : base.data[r.c]?.[r.i] !== r.v)).length;
+    setNasCfg({ ...(foreign ? {} : { seq: remote.seq || c.seq }), lastSync: new Date().toISOString(), pending: foreign });
+    return { up: 0, sent: 0, pending: foreign, light: true };
+  }
+  const base = (await loadBase()) || { data: {}, files: {} };
+  const skip = all || confirmDeletes || !only ? {} : { docs: !only.docs, tx: !only.tx };
+  const L = await snapshot(db, skip), changes = [], changedDocs = new Set();
   for (const [col, items] of Object.entries(L)) {
     if (!dataKey(col)) continue; const b = base.data[col] || {};
     // p = Fingerabdruck des Stands, den dieses Gerät zuletzt vom Server kannte → der Server lehnt veraltete Schreibzugriffe ab
@@ -192,7 +206,7 @@ export const nasPush = once(async (db, { onStep = () => {}, all = false, confirm
   let delDocs = [], conflicts = 0;
   // was nicht (mehr) abgeglichen wird (geräte-eigene Einstellungen), wird am Server nicht gelöscht – nur nicht mehr angefasst
   for (const col of Object.keys(base.data)) if (!dataKey(col)) delete base.data[col];
-  for (const [col, items] of Object.entries(base.data)) for (const i of Object.keys(items)) if (!L[col] || L[col][i] === undefined) { changes.push({ c: col, i, v: null, p: fp(items[i]) }); if (col === "docs") delDocs.push(i); }
+  for (const [col, items] of Object.entries(base.data)) { if (skip[col]) continue; for (const i of Object.keys(items)) if (!L[col] || L[col][i] === undefined) { changes.push({ c: col, i, v: null, p: fp(items[i]) }); if (col === "docs") delDocs.push(i); } }
   // v1.5.0: Schutz am Gerät – ist hier plötzlich fast alles weg (geleertes Gerät, Browserdaten gelöscht), wird NICHT gelöscht, sondern nachgefragt
   const nDel = changes.filter((ch) => ch.v == null).length, nBase = Object.values(base.data).reduce((n, o) => n + Object.keys(o).length, 0);
   if (!confirmDeletes && nDel > 25 && nDel > nBase * 0.2) { setNasCfg({ massDelete: { n: nDel, live: nBase } }); dispatchEvent(new Event("findocu-nas")); return { up: 0, massDelete: { n: nDel, live: nBase } }; }
@@ -212,7 +226,7 @@ export const nasPush = once(async (db, { onStep = () => {}, all = false, confirm
     memFile(id, blob); await db.delFileLocal(id).catch(() => {});   // reiner Client: lokal nur bis zum Hochladen
   }
   // Aufräumen: Dateien, die schon auf der NAS sind, aber noch lokal liegen (z. B. nach dem Umstieg)
-  if (!all) for (const id of await db.allFileIds().catch(() => [])) if (base.files[id] > 0 && !changedDocs.has(id) && L.docs?.[id]) await db.delFileLocal(id).catch(() => {});
+  if (!all && !skip.docs) for (const id of await db.allFileIds().catch(() => [])) if (base.files[id] > 0 && !changedDocs.has(id) && L.docs?.[id]) await db.delFileLocal(id).catch(() => {});
   // 3) Datensätze in Paketen
   let seq = foreign ? c.seq : remote.seq || c.seq;
   for (let k = 0; k < changes.length; k += 500) {
@@ -232,6 +246,7 @@ export const nasPush = once(async (db, { onStep = () => {}, all = false, confirm
   }
   for (const id of delDocs) { await call("DELETE", "/files/" + id).catch(() => {}); delete base.files[id]; }
   await saveBase(base);
+  lastSig = lsSig();
   setNasCfg({ seq, lastSync: new Date().toISOString(), pending: foreign + conflicts, massDelete: null, ...(conflicts ? { conflictAt: new Date().toISOString() } : {}) });
   if (conflicts) dispatchEvent(new CustomEvent("findocu-nas-conflict", { detail: { n: conflicts } }));
   return { up, sent: changes.length, pending: foreign + conflicts, conflicts };

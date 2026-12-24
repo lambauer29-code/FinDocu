@@ -647,15 +647,16 @@ async function idb(store, mode, fn) {
 const RO = () => NAS.nasReadOnly();
 const isQuotaErr = (e) => !!e && (e.name === "QuotaExceededError" || e.code === 22 || e.code === 1014 || /quota|exceeded/i.test(String(e.name) + String(e.message)));
 const saveErrText = (e) => (e?.readOnly ? "NAS nicht erreichbar, nur lesen" : isQuotaErr(e) ? "der Speicher dieses Geräts ist voll" : e?.message || String(e));
-const mark = () => { ACT.dirty = true; ACT.nasDirty = true; };
-const wr = (fn) => (...a) => RO() ? Promise.reject(NAS.readOnlyBlocked()) : (mark(), fn(...a));
+const mark = (col) => { ACT.dirty = true; ACT.nasDirty = true; if (col) ACT.nasCols[col] = true; };
+// col = welche große Tabelle sich ändert (docs/tx) – der NAS-Abgleich geht dann nur diese durch
+const wr = (fn, col) => (...a) => RO() ? Promise.reject(NAS.readOnlyBlocked()) : (mark(col), fn(...a));
 const db = {
   allLogos: async () => { const k = await idb("logos", "readonly", (s) => s.getAllKeys()); const v = await idb("logos", "readonly", (s) => s.getAll()); return Object.fromEntries((k || []).map((x, i) => [x, v[i]])); },
   putLogo: (k, v) => idb("logos", "readwrite", (s) => s.put(v, k)),
   delLogo: (k) => idb("logos", "readwrite", (s) => s.delete(k)),
   allDocs: () => idb("docs", "readonly", (s) => s.getAll()),
-  putDoc: wr((d) => idb("docs", "readwrite", (s) => s.put(d))),
-  delDoc: wr((id) => idb("docs", "readwrite", (s) => s.delete(id))),
+  putDoc: wr((d) => idb("docs", "readwrite", (s) => s.put(d)), "docs"),
+  delDoc: wr((id) => idb("docs", "readwrite", (s) => s.delete(id)), "docs"),
   getFileLocal: (id) => idb("files", "readonly", (s) => s.get(id)),
   delFileLocal: (id) => idb("files", "readwrite", (s) => s.delete(id)),
   allFileIds: () => idb("files", "readonly", (s) => s.getAllKeys()),
@@ -668,11 +669,11 @@ const db = {
     if (RO()) return undefined;
     try { const r = await NAS.nasGetFile(id); if (r) NAS.memFile(id, r); return r || undefined; } catch { return undefined; }
   },
-  putFile: wr((id, blob) => { NAS.memFile(id, blob); return idb("files", "readwrite", (s) => s.put(blob, id)); }),
-  delFile: wr((id) => { NAS.memFile(id, null); return idb("files", "readwrite", (s) => s.delete(id)); }),
+  putFile: wr((id, blob) => { NAS.memFile(id, blob); return idb("files", "readwrite", (s) => s.put(blob, id)); }, "docs"),
+  delFile: wr((id) => { NAS.memFile(id, null); return idb("files", "readwrite", (s) => s.delete(id)); }, "docs"),
   allTx: () => idb("tx", "readonly", (s) => s.getAll()),
-  putTxs: wr((list) => idb("tx", "readwrite", (s) => { let r; for (const t of list) r = s.put(t); return r; })),
-  delTxs: wr((ids) => idb("tx", "readwrite", (s) => { let r; for (const id of ids) r = s.delete(id); return r; }))
+  putTxs: wr((list) => idb("tx", "readwrite", (s) => { let r; for (const t of list) r = s.put(t); return r; }), "tx"),
+  delTxs: wr((ids) => idb("tx", "readwrite", (s) => { let r; for (const id of ids) r = s.delete(id); return r; }), "tx")
 };
 export { db };
 
@@ -771,7 +772,7 @@ function applyTheme(t) {
 }
 
 // v0.98.1: merkt lokale Änderungen und die letzte Bedienung – der Sync läuft dann nur, wenn nötig und nicht mitten im Scrollen/Tippen
-const ACT = { dirty: true, lastInput: 0, lastSync: 0 };
+const ACT = { dirty: true, lastInput: 0, lastSync: 0, nasCols: { docs: true, tx: true }, nasFull: 0 };
 if (typeof window !== "undefined") for (const ev of ["pointerdown", "touchstart", "keydown", "wheel", "scroll"]) addEventListener(ev, () => { ACT.lastInput = Date.now(); }, { passive: true, capture: true });
 const LS_QUIET = /^(win:|srch:|lastAuto|syncCfg|dev:|openSettingsSec|txOpenReq|accOpenReq|invOpenReq|ctOpenReq|stbSec|txHistOpen)/;
 const ls = {
@@ -12851,20 +12852,22 @@ function useNasAgent(notify) {
       if (dead || busy || !NAS.nasOn()) return;
       busy = true;
       try {
-        if (NAS.nasReadOnly()) { if (Date.now() - (tick.lastCheck || 0) > 20000) { tick.lastCheck = Date.now(); if (await NAS.nasCheck()) { ACT.nasDirty = true; } } }
+        if (NAS.nasReadOnly()) { if (Date.now() - (tick.lastCheck || 0) > 20000) { tick.lastCheck = Date.now(); if (await NAS.nasCheck()) { ACT.nasDirty = true; ACT.nasCols = { docs: true, tx: true }; } } }
         else if (ACT.nasDirty ? Date.now() - ACT.lastInput > 1200 : Date.now() - lastPush > 25e3) {
-          ACT.nasDirty = false; lastPush = Date.now();
-          await NAS.nasPush(db);
+          // v1.5.0: nur Geändertes durchgehen; ohne Änderung nur am Server nachfragen; alle 10 Minuten zur Sicherheit einmal alles
+          const wasDirty = ACT.nasDirty, full = Date.now() - ACT.nasFull > 10 * 60e3, cols = ACT.nasCols;
+          ACT.nasDirty = false; ACT.nasCols = {}; lastPush = Date.now(); if (full) ACT.nasFull = Date.now();
+          await NAS.nasPush(db, full ? {} : { light: !wasDirty, only: cols });
           // Eingangsordner auf der NAS – nur, wenn gerade nichts offen ist (Import öffnet ggf. Fenster)
           if (!ACT.nasDirty && Date.now() - (tick.lastInbox || 0) > 45000 && !document.hidden && !document.querySelector(".win, .modal, .sheet")) { tick.lastInbox = Date.now(); await NAS.nasInboxRun(FW.importer, notify); }
         }
-      } catch (e) { if (!e.offline) { ACT.nasDirty = true; console.warn("NAS:", e.message); } }
+      } catch (e) { ACT.nasCols = { docs: true, tx: true }; if (!e.offline) { ACT.nasDirty = true; console.warn("NAS:", e.message); } }
       finally { busy = false; upd(); }
       if (!dead && !document.hidden && idleReload()) location.reload();
     };
     const iv = setInterval(tick, 1500);
     const vis = async () => {
-      if (document.hidden) { if (ACT.nasDirty && !NAS.nasReadOnly()) { ACT.nasDirty = false; NAS.nasPush(db).catch(() => { ACT.nasDirty = true; }); } return; }
+      if (document.hidden) { if (ACT.nasDirty && !NAS.nasReadOnly()) { ACT.nasDirty = false; const cols = ACT.nasCols; ACT.nasCols = {}; NAS.nasPush(db, { only: cols }).catch(() => { ACT.nasDirty = true; ACT.nasCols = { docs: true, tx: true }; }); } return; }
       await tick();
       if ((NAS.nasCfg().pending || 0) > 0 && !ACT.nasDirty && !document.querySelector(".win, .modal, .sheet") && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) location.reload();
     };

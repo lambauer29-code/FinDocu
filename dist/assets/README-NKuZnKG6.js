@@ -2006,7 +2006,7 @@ Neuer Knopf „⬇︎ Export“ in vielen Reitern (Excel = echte .xlsx-Datei, CS
 2. In Vercel → Settings → Environment Variables:
    - \`ANTHROPIC_API_KEY\` – dein Claude-API-Key
    - \`APP_TOKEN\` – frei gewähltes Passwort (schützt deinen API-Key)
-   - optional \`CLAUDE_MODEL\` (Standard \`claude-sonnet-5-5\`, günstiger: \`claude-haiku-5-5\`)
+   - optional \`CLAUDE_MODEL\` (Standard \`claude-sonnet-5-6\`, günstiger: \`claude-haiku-5-5\`)
 3. Redeploy, App öffnen → **Einstellungen** → denselben App-Token eintragen.
 4. iPhone: Safari → Teilen → „Zum Home-Bildschirm“.
 

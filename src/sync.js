@@ -450,12 +450,24 @@ function lsCollections() {
   }
   return out;
 }
-export async function snapshot(db) {
+// v1.5.0: skip = { docs, tx } lässt die großen Tabellen aus, wenn dort nichts geändert wurde (NAS-Abgleich nur für Geändertes)
+export async function snapshot(db, skip = {}) {
   const s = lsCollections();
-  const docs = await db.allDocs(), tx = await db.allTx();
-  s.docs = {}; for (const d of docs) s.docs[d.id] = JSON.stringify(d);
-  s.tx = {}; for (const t of tx) s.tx[t.id] = JSON.stringify(t);
+  if (!skip.docs) { s.docs = {}; for (const d of await db.allDocs()) s.docs[d.id] = JSON.stringify(d); }
+  if (!skip.tx) { s.tx = {}; for (const t of await db.allTx()) s.tx[t.id] = JSON.stringify(t); }
   return s;
+}
+/** billiger Fingerabdruck der abgeglichenen Einstellungen (ohne sie zu zerlegen) – erkennt Änderungen, die nicht über ls.set liefen */
+export function lsSig() {
+  let n = 0, h = 0x811c9dc5;
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i); if (SKIP.test(k)) continue;
+    const v = localStorage.getItem(k) || ""; n += k.length + v.length;
+    let x = 0x811c9dc5; for (let j = 0; j < k.length; j++) x = Math.imul(x ^ k.charCodeAt(j), 16777619);
+    for (let j = 0; j < v.length; j++) x = Math.imul(x ^ v.charCodeAt(j), 16777619);
+    h = (h + (x >>> 0)) | 0;   // Summe: unabhängig von der Reihenfolge der Schlüssel
+  }
+  return n + ":" + h;
 }
 export async function applyCollection(db, c, items) {
   if (c === "docs") return; // separat
