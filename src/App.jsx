@@ -6008,7 +6008,7 @@ function HomeTiles({ docs, dlDocs, txs, accounts = [], onOpen, setTab, editing, 
     fix: { l: "Fixkosten", v: fmtMoney(fix), s: "pro Monat", tab: "contracts" },
     kassa: { l: "Kassabuch", v: fmtMoney(kassaSum), s: `${kassen.length} Kassa${kassen.length === 1 ? "" : "en"}`, tab: "kassa" },
     umsatz: { l: "Umsatz " + monthName, v: fmtMoney(paidIn(thisMonth)), s: "bezahlte Rechnungen", tone: "pos", tab: "firma" },
-    gewinn: { l: "Gewinn " + year, v: fmtMoney(paidIn(year) - bizExp(year)), s: "Einnahmen − Firmenausgaben", tab: "firma" },
+    gewinn: { l: "Gewinn " + year, v: fmtMoney(paidIn(year) - bizExp(year)), s: "Einnahmen − Firmenausgaben, ohne Kilometergeld", tab: "firma" },
     ausgFirma: { l: "Firmenausgaben", v: fmtMoney(bizExp(thisMonth)), s: monthName, tab: "docs" },
     ku: { l: "Umsatz " + year, v: fmtMoney(kuRev), s: `${Math.round((kuRev / KU_LIMIT) * 100)} % der Kleinunternehmergrenze`, tone: kuRev > KU_LIMIT * 0.85 ? "warn" : "", tab: "firma" },
     ausgaben: { l: "Ausgaben " + monthName, v: fmtMoney(scope === "privat" ? privOut : f.out), s: scope === "privat" ? "private Belege" : "alle Konten", tab: "analyse" },
@@ -6514,7 +6514,7 @@ function JournalPage({ docs, txs = [], categories, saveDoc, onOpen, notify, onFi
   useEffect(() => {
     if (mob) return;
     const k = (e) => { if (e.target.closest("input,textarea,select,[contenteditable]") || document.querySelector(".win:not(.small) .panelhead")) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); go(1); } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); go(-1); } else if (e.key === "Enter") { e.preventDefault(); confirm(); } };
+      if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); go(1); } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); go(-1); } else if (e.key === "Enter" && mode === "pruefen" && !e.target.closest("button,a,summary,[role=button],[role=tab]")) { e.preventDefault(); confirm(); } };   // v1.5.0: Enter bestätigt nur im Prüf-Modus und nicht, wenn ein Knopf den Fokus hat
     addEventListener("keydown", k); return () => removeEventListener("keydown", k);
   });
   // Höhe: Spalten füllen den Bildschirm bis unten
@@ -7536,7 +7536,8 @@ function MonthCalendar({ items, onOpen, saveDoc, docs }) {
 function activeContracts(docs) {
   const by = {};
   for (const d of docs.filter((d) => d.contract && d.contract.active !== false)) {
-    const k = norm(d.contract.customerNumber || d.contract.provider);
+    // v1.5.0: ohne Kundennummer UND ohne Anbieter zählt jedes Dokument für sich (vorher fielen alle zu einem Vertrag zusammen)
+    const k = norm(d.contract.customerNumber || d.contract.provider || d.contract.name || "") || "id:" + d.id;
     if (!by[k] || (d.documentDate || "") > (by[k].documentDate || "")) by[k] = d;
   }
   return Object.values(by);
@@ -14381,7 +14382,7 @@ function ArticlesEditor({ articles, setArticles }) {
       <div key={a.id} className="artrow">
         <input value={a.text} placeholder="Bezeichnung" onChange={(e) => patchA(a.id, { text: e.target.value })} />
         <UnitSelect value={a.unit || "Stk"} onChange={(u) => patchA(a.id, { unit: u })} />
-        <input inputMode="decimal" value={a.price ?? ""} placeholder="Preis €" onChange={(e) => patchA(a.id, { price: e.target.value.replace(",", ".") })} />
+        <input inputMode="decimal" value={String(a.price ?? "").replace(".", ",")} placeholder="Preis €" onChange={(e) => patchA(a.id, { price: e.target.value.replace(",", ".") })} />
         <button className="iconbtn" title="Löschen" onClick={() => setArticles((l) => l.filter((x) => x.id !== a.id))}>✕</button>
         {!!posFields.length && <div className="itemextra artextra">{posFields.map((f) => <input key={f.id} value={a.extra?.[f.id] || ""} placeholder={f.label} onChange={(e) => patchA(a.id, { extra: { ...(a.extra || {}), [f.id]: e.target.value } })} />)}</div>}
       </div>
@@ -14492,9 +14493,9 @@ function InvoiceEditor({ inv: init, co, customers, articles, onSave, onClose, on
           <div key={i} className="itemwrap">
           <div className="itemrow">
             <input className="itxt" list="artlist" value={it.text} placeholder="Leistung / Artikel" onChange={(e) => pickArt(i, e.target.value)} />
-            <input className="iqty" inputMode="decimal" value={it.qty} onChange={(e) => setIt(i, { qty: e.target.value.replace(",", ".") })} aria-label="Menge" />
+            <input className="iqty" inputMode="decimal" value={String(it.qty ?? "").replace(".", ",")} onChange={(e) => setIt(i, { qty: e.target.value.replace(",", ".") })} aria-label="Menge" />
             <UnitSelect className="iunit" value={it.unit || "Stk"} onChange={(u) => setIt(i, { unit: u })} />
-            <input className="iprice" inputMode="decimal" value={it.price} placeholder={"Preis " + (invCur(inv) === "EUR" ? "€" : invCur(inv))} onChange={(e) => setIt(i, { price: e.target.value.replace(",", ".") })} aria-label="Einzelpreis" />
+            <input className="iprice" inputMode="decimal" value={String(it.price ?? "").replace(".", ",")} placeholder={"Preis " + (invCur(inv) === "EUR" ? "€" : invCur(inv))} onChange={(e) => setIt(i, { price: e.target.value.replace(",", ".") })} aria-label="Einzelpreis" />
             <b className="isum">{fmtMoney((Number(it.qty) || 0) * (Number(it.price) || 0), invCur(inv))}</b>
             <span className="iact">
               {it.text && !articles.some((a) => a.text === it.text) && <button type="button" className="iconbtn" title="Als Artikel merken" onClick={() => { const C = artCfg(); const no = C.autoNo ? C.prefix + String(articles.reduce((m, a) => Math.max(m, String(a.number || "").startsWith(C.prefix) ? parseInt(a.number.slice(C.prefix.length), 10) || 0 : 0), 0) + 1).padStart(3, "0") : ""; setArticles((l) => [...l, { id: uid(), text: it.text, unit: it.unit, price: it.price, extra: it.extra, number: no, ean: it.ean || "" }]); setIt(i, { artNo: no }); }}>☆</button>}
@@ -16354,7 +16355,7 @@ function ArticleEditor({ a: init, onSave, onDelete, onClose }) {
         }}><option value="">– keine –</option>{[...new Set([...C.groups, a.group].filter(Boolean))].map((g) => <option key={g}>{g}</option>)}<option value="__new">＋ Neue Gruppe …</option></PSelect></label>
       </div>
       <div className="grid2">
-        <label>Preis €<input inputMode="decimal" value={a.price ?? ""} onChange={(e) => set({ price: e.target.value.replace(",", ".") })} /></label>
+        <label>Preis €<input inputMode="decimal" value={String(a.price ?? "").replace(".", ",")} onChange={(e) => set({ price: e.target.value.replace(",", ".") })} /></label>
         <label>Einheit<UnitSelect value={a.unit || C.defUnit} onChange={(u) => set({ unit: u })} /></label>
       </div>
       {!!posFields.length && <div className="grid2">{posFields.map((f) => <label key={f.id}>{f.label}<input value={a.extra?.[f.id] || ""} onChange={(e) => set({ extra: { ...(a.extra || {}), [f.id]: e.target.value } })} /></label>)}</div>}

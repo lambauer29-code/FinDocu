@@ -545,7 +545,10 @@ export function matchInvoices(docs, txs) {
     const ref = norm(d.payment?.reference || ""), iban = (d.payment?.iban || "").toLowerCase();
     const sender = norm(d.sender || d.contract?.provider || "").split(" ")[0];
     const strong = cands.find((t) => (iban && hay(t).includes(iban)) || (ref.length > 3 && hay(t).includes(ref)) || (sender.length > 2 && hay(t).includes(sender)));
-    const pick = strong || (cands.length === 1 ? cands[0] : null);
+    // v1.5.0: ohne Namens-/IBAN-/Referenztreffer nur, wenn Betrag UND Zeitraum eng passen (3 Tage davor bis 21 Tage danach) –
+    // sonst wurden gleich hohe Abbuchungen (z. B. zweimal 9,99) falsch verknüpft
+    const near = cands.filter((t) => !base || (t.date >= shift(base, -3) && t.date <= shift(base, 21)));
+    const pick = strong || (cands.length === 1 && near.length === 1 ? near[0] : null);
     if (pick) { usedTx.add(pick.id); links.push({ docId: d.id, txId: pick.id, date: pick.date }); }
   }
   return links;
