@@ -644,6 +644,8 @@ async function idb(store, mode, fn) {
 }
 // v1.2.0: mit NAS-Server – Änderungen werden gemerkt und sofort hochgeladen; NAS weg → nur lesen
 const RO = () => NAS.nasReadOnly();
+const isQuotaErr = (e) => !!e && (e.name === "QuotaExceededError" || e.code === 22 || e.code === 1014 || /quota|exceeded/i.test(String(e.name) + String(e.message)));
+const saveErrText = (e) => (e?.readOnly ? "NAS nicht erreichbar, nur lesen" : isQuotaErr(e) ? "der Speicher dieses Geräts ist voll" : e?.message || String(e));
 const mark = () => { ACT.dirty = true; ACT.nasDirty = true; };
 const wr = (fn) => (...a) => RO() ? Promise.reject(NAS.readOnlyBlocked()) : (mark(), fn(...a));
 const db = {
@@ -775,8 +777,17 @@ const ls = {
   get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set: (k, v) => { try {
     if (!LS_QUIET.test(k) && NAS.nasReadOnly() && !/^(dev:|nasCfg|syncCfg)/.test(k)) { NAS.readOnlyBlocked(); return; }
-    localStorage.setItem(k, JSON.stringify(v)); if (!LS_QUIET.test(k)) { ACT.dirty = true; ACT.nasDirty = true; } } catch {} }
+    localStorage.setItem(k, JSON.stringify(v)); if (!LS_QUIET.test(k)) { ACT.dirty = true; ACT.nasDirty = true; } }
+    // v1.5.0: voller Gerätespeicher wird nicht mehr verschwiegen (vorher ging die Änderung lautlos verloren)
+    catch (e) { if (isQuotaErr(e)) lsFull(k); else console.warn("Speichern fehlgeschlagen:", k, e?.message); } }
 };
+let lsFullAt = 0;
+function lsFull(k) {
+  console.warn("Gerätespeicher voll beim Speichern von", k);
+  if (Date.now() - lsFullAt < 20000) return; lsFullAt = Date.now();
+  const mb = (() => { let n = 0; try { for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); n += key.length + (localStorage.getItem(key) || "").length; } } catch {} return (n * 2 / 1048576).toFixed(1); })();
+  setTimeout(() => uiAlert(`⚠️ Der Speicher dieses Geräts für Listen und Einstellungen ist voll (belegt: ca. ${mb} MB).\n\nDie letzte Änderung wurde NICHT gespeichert.\n\nAbhilfe: unter Einstellungen → Backup ein Backup erstellen und danach große Bilder verkleinern oder entfernen (Firmenlogo, Briefpapier, Artikel-/Gerätefotos, Kontakt-Logos).`), 50);
+}
 
 if (typeof document !== "undefined" && ls.get("tabbarIcons", false)) document.documentElement.classList.add("tbicons");
 const IS_TABLET = typeof navigator !== "undefined" && (/iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
@@ -2412,7 +2423,10 @@ function AppMain() {
       const all = await db.allDocs();
       const cutoff = Date.now() - TRASH_DAYS * 864e5;
       const old = all.filter((d) => d.deletedAt && new Date(d.deletedAt).getTime() < cutoff && !((rtDocEnd(d) || "") >= todayISO()));
-      for (const d of old) { await db.delDoc(d.id); await db.delFile(d.id); }
+      // v1.5.0: im Nur-lesen-Zustand (NAS nicht erreichbar) wird nichts aufgeräumt – vorher brach das Laden hier ab und die Dokumentliste blieb leer
+      const gone = [];
+      if (!RO()) for (const d of old) { try { await db.delDoc(d.id); await db.delFile(d.id); gone.push(d); } catch (e) { console.warn("Papierkorb aufräumen:", e.message); break; } }
+      old.length = 0; old.push(...gone);
       if (old.length) setTimeout(() => unlinkDocRefsRef.current?.(old.map((d) => d.id)), 3000);
       const kept = all.filter((d) => !old.includes(d))
         .map((x) => (x.status === "processing" ? { ...x, status: "error", error: "Abgebrochen" } : x));
@@ -2951,9 +2965,10 @@ function AppMain() {
       };
       try { doc.thumb = await makeThumb(blob); } catch {}
       if (opts.uni) uniFiles.current[doc.id] = f;
+      // v1.5.0: Speichern kann scheitern (NAS weg = nur lesen, Gerätespeicher voll) → Meldung statt hängender Anzeige
+      try { await db.putFile(doc.id, blob); await saveDoc(doc); }
+      catch (e) { setUpl(null); notify(`${f.name}: konnte nicht gespeichert werden – ${saveErrText(e)}`); try { await db.delFileLocal(doc.id); } catch {} if (e?.readOnly || isQuotaErr(e)) break; continue; }
       ids.push(doc.id);
-      await db.putFile(doc.id, blob);
-      await saveDoc(doc);
       if (opts.linkTx) { await linkTx(opts.linkTx, doc.id); notify("Beleg wird ausgelesen und ist der Buchung zugeordnet"); }
       queue.current = queue.current.then(() => analyze(doc, blob));
     }
@@ -8314,7 +8329,8 @@ function ImportSheet({ imp, accounts, setAccounts, importTxs, token, notify, onC
       const r = await importTxs(id, txs, undefined, res.meta);
       notify(`${r.added} neu importiert${r.dupes ? `, ${r.dupes} bereits vorhanden` : ""}${r.matched ? `, ${r.matched} Rechnung(en) als bezahlt erkannt` : ""}`);
       onClose();
-    } finally { setBusy(false); }
+    } catch (e) { uiAlert("Der Import konnte nicht gespeichert werden – " + saveErrText(e) + ".\nEs wurde nichts oder nur ein Teil übernommen; beim nächsten Versuch werden schon vorhandene Buchungen erkannt."); }
+    finally { setBusy(false); }
   }
 
   return (
@@ -12043,7 +12059,14 @@ function Detail({ doc, categories, docGroups = [], addCategoryEx, onClose, saveD
   const [d, setD] = useState(doc);
   const [showText, setShowText] = useState(false);
 
-  useEffect(() => setD(doc), [doc]);
+  // v1.5.0: ändert sich das Dokument im Hintergrund (KI-Auslesen fertig, Abgleich), bleiben die Felder erhalten, die man gerade selbst geändert hat –
+  // vorher wurden ungespeicherte Eingaben überschrieben
+  const docBase = useRef(doc);
+  useEffect(() => {
+    const base = docBase.current; docBase.current = doc;
+    if (!base || base.id !== doc.id) return setD(doc);
+    setD((cur) => { const mine = {}; for (const k of Object.keys(cur)) if (JSON.stringify(cur[k]) !== JSON.stringify(base[k])) mine[k] = cur[k]; return { ...doc, ...mine }; });
+  }, [doc]);
   useEffect(() => {
     let u;
     db.getFile(doc.id).then((b) => { if (b) { setBlob(b); u = URL.createObjectURL(b); setUrl(u); } });
