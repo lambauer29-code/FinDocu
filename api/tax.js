@@ -182,7 +182,7 @@ export default async function handler(req, res) {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: process.env.CLAUDE_MODEL || "claude-sonnet-5-5", max_tokens: b.mode === "activity" || b.mode === "country" ? 7000 : b.mode === "reserve" ? 3000 : 4000,
+      body: JSON.stringify({ model: process.env.CLAUDE_MODEL || "claude-sonnet-5-6", max_tokens: b.mode === "activity" || b.mode === "country" ? 7000 : b.mode === "reserve" ? 3000 : 4000,
         tools: [{ type: "web_search_20250305", name: "web_search", max_uses: b.mode === "activity" ? 4 : b.mode === "country" ? 6 : 5 }],
         messages: [{ role: "user", content: prompt }] }),
       signal: AbortSignal.timeout(55000)

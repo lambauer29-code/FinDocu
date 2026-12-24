@@ -21,7 +21,7 @@ services:
       - FD_BACKUP_KEEP_DAYS=90
       # KI-Auswertung (Claude) läuft auf der NAS – Schlüssel von console.anthropic.com
       - ANTHROPIC_API_KEY=sk-ant-…hier-eintragen…
-      - CLAUDE_MODEL=claude-sonnet-5-5
+      - CLAUDE_MODEL=claude-sonnet-5-6
       # optional: eigener App-Token wie auf Vercel (sonst reicht die Geräte-Anmeldung)
       # - FD_APP_TOKEN=
       # optional, nur für Cloud-Anmeldung (OneDrive/Google/Dropbox) über die NAS:

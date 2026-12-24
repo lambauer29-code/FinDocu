@@ -25,7 +25,7 @@ async function openFacts(code) {
 
 async function claudeLookup(code, format, base) {
   if (!process.env.ANTHROPIC_API_KEY) return null;
-  const model = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
+  const model = process.env.CLAUDE_MODEL || "claude-sonnet-5-6";
   const isUrl = /^https?:\/\//i.test(code);
   const prompt = `Ein Kleinunternehmer in Österreich (Elektro/Handwerk) hat beim Anlegen eines Artikels folgenden ${format || "Code"} gescannt:\n${code}\n` +
     (base ? `Bereits bekannt: ${JSON.stringify(base)}\n` : "") +

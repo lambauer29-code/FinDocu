@@ -5,7 +5,7 @@ import { callTool } from "./_claude.js";
 // Env-Variablen in Vercel:
 //   ANTHROPIC_API_KEY  (Pflicht)
 //   APP_TOKEN          (empfohlen – sonst kann jeder mit der URL deinen Key nutzen)
-//   CLAUDE_MODEL       (optional, Standard: claude-sonnet-5-5)
+//   CLAUDE_MODEL       (optional, Standard: claude-sonnet-5-6)
 
 const DOC_TYPES = ["Rechnung", "Vertrag", "Bescheid", "Lohnzettel", "Kontoauszug", "Polizze", "Beleg", "Brief", "Sonstiges"];
 
