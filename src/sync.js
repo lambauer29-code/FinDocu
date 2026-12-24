@@ -9,7 +9,12 @@
 
 import { isTauri, API_BASE, openExternal } from "./platform.js";
 
-export const SKIP = /^(dev:|appToken|appLock|srch:|pending|openSettingsSec|win:|scanFilter|lastAutoBackup|lastAutoCheck|lastAutoHash|lastExtBackup|sync|oauth|nasCfg|bioCred)/;
+// Schlüssel, die am Gerät bleiben (weder Cloud-Sync noch NAS).
+// v1.5.0: dazu gehören jetzt auch geräte-eigene Einstellungen – Ordnerpfade (Festplatten-Backup, überwachter Ordner), Update-Prüfung, Kamera,
+// Fenster-/Spaltenbreiten, Zoom, Sortierung, Zwischenspeicher – und das Löschschutz-Passwort („nur auf diesem Gerät“).
+export const SKIP = /^(dev:|appToken|appLock|srch:|pending|openSettingsSec|win:|scanFilter|lastAutoBackup|lastAutoCheck|lastAutoHash|lastExtBackup|sync|oauth|nasCfg|bioCred|bkDisk|watchCfg|updEvery|camDev|autoBackup|rtPw|sideW|sideMini|detSidePrev|ctSidePrev|astSidePrev|dock:|dockMinW|tsheet:|spZoom|stmtZoom|pvMode|pvLupe|stmtLupe2|jCenterH|cols:|txCols|jCols|sort:|fxCache|jumpTo|stbSec|txHistOpen|(acc|inv|ct|asset|tx)OpenReq)/;
+const localOnly = (c) => c.startsWith("ls:") && SKIP.test(c.slice(3));
+const nasActive = () => { try { const c = JSON.parse(localStorage.getItem("nasCfg") || "{}"); return !!(c.url && c.token); } catch { return false; } };
 const ITER = 310000;
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -496,6 +501,8 @@ async function doSync(db, { mode = "push", first = null, onStep = () => {}, sig 
     const b = meta.base[c] || {};
     for (const [i, v] of Object.entries(items)) if (b[i] !== v) { (meta.stamps[c] ||= {})[i] = stampFor; if (meta.tomb[c]) delete meta.tomb[c][i]; localChanged = true; }
   }
+  // was jetzt am Gerät bleibt (SKIP), gilt nicht als gelöscht – sonst würde die Einstellung auf den anderen Geräten entfernt
+  for (const c of Object.keys(meta.base)) if (localOnly(c)) { delete meta.base[c]; delete meta.stamps[c]; delete meta.tomb[c]; }
   if (!firstRun) for (const [c, items] of Object.entries(meta.base)) for (const i of Object.keys(items)) if (!L[c] || L[c][i] === undefined) { (meta.tomb[c] ||= {})[i] = now; if (meta.stamps[c]) delete meta.stamps[c][i]; localChanged = true; }
 
   // 2) fremde Geräte-Dateien, die sich geändert haben
@@ -515,11 +522,13 @@ async function doSync(db, { mode = "push", first = null, onStep = () => {}, sig 
     for (const [n, f, R] of got) {
       remoteNames.push(R.name || n);
       for (const [c, items] of Object.entries(R.state || {})) for (const [i, v] of Object.entries(items)) {
+        if (localOnly(c)) continue;   // geräte-eigene Einstellungen eines älteren Geräts nicht übernehmen
         const rs = R.stamps?.[c]?.[i] ?? 0, ls = meta.stamps[c]?.[i] ?? -1, lt = meta.tomb[c]?.[i] ?? -1;
         if (rs > ls && rs > lt && L[c]?.[i] !== v) { (L[c] ||= {})[i] = v; (meta.stamps[c] ||= {})[i] = rs; if (meta.tomb[c]) delete meta.tomb[c][i]; touched.add(c); }
         else if (rs > ls && rs > lt) { (meta.stamps[c] ||= {})[i] = rs; }
       }
       for (const [c, items] of Object.entries(R.tomb || {})) for (const [i, t] of Object.entries(items)) {
+        if (localOnly(c)) continue;
         const ls = meta.stamps[c]?.[i] ?? -1, lt = meta.tomb[c]?.[i] ?? -1;
         if (t > ls && t > lt) { (meta.tomb[c] ||= {})[i] = t; if (meta.stamps[c]) delete meta.stamps[c][i]; if (L[c] && L[c][i] !== undefined) { delete L[c][i]; touched.add(c); } }
       }
@@ -540,7 +549,9 @@ async function doSync(db, { mode = "push", first = null, onStep = () => {}, sig 
   }
 
   // 4) Dateien (PDFs/Fotos) – fehlende hochladen, fehlende herunterladen, gelöschte entfernen
-  const docIds = Object.keys(L.docs || {});
+  // v1.5.0: mit eigener NAS liegen die Dateien dort (und im verschlüsselten Backup der NAS). Der Cloud-Sync gleicht dann nur noch die Daten ab –
+  // vorher wurde hier bei jedem Start für jedes Dokument die Datei von der NAS geholt (das ganze Archiv lief übers Gerät).
+  const docIds = nasActive() ? [] : Object.keys(L.docs || {});
   let up = 0, down = 0;
   for (const id of docIds) {
     const name = `f-${id}.fdblob`, has = !!files[name];

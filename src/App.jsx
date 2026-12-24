@@ -19,6 +19,7 @@ import QRCode from "qrcode";
 import { loadImage, detectCorners, warp, applyFilter, toJpeg, pagesToPdf, shrinkPdf } from "./scan.js";
 import { parseReceiptQR, pastOrToday } from "./receipt.js";
 import { saveBlob, downloadCsv, downloadXlsx, tablePdf, zipBlob, vcardText, csvBlob, xlsxBlob, setPdfBrand } from "./exports.js";
+import { SKIP as SYNC_SKIP } from "./sync.js";
 import { PROVIDERS, PROVIDER_LIST, syncCfg, setSyncCfg, syncOn, syncNow, oauthLogin, oauthConfig, setupKey, cloudState, disconnect, remoteDevices, defaultDeviceName, deviceId, kvGet, changePassword, readCloudContacts, contactsAvailable, logoutContacts } from "./sync.js";
 import * as NAS from "./nas.js";
 import { bioEnabled, bioKind, bioAvailable, bioSetup, bioUnlock, bioDisable } from "./lock.js";
@@ -776,8 +777,10 @@ const LS_QUIET = /^(win:|srch:|lastAuto|syncCfg|dev:|openSettingsSec|txOpenReq|a
 const ls = {
   get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set: (k, v) => { try {
-    if (!LS_QUIET.test(k) && NAS.nasReadOnly() && !/^(dev:|nasCfg|syncCfg)/.test(k)) { NAS.readOnlyBlocked(); return; }
-    localStorage.setItem(k, JSON.stringify(v)); if (!LS_QUIET.test(k)) { ACT.dirty = true; ACT.nasDirty = true; } }
+    // v1.5.0: geräte-eigene Einstellungen (Ansicht, Spaltenbreiten, Zoom …) werden nie abgeglichen → im Nur-lesen-Zustand erlaubt und ohne Abgleich-Anstoß
+    const local = LS_QUIET.test(k) || SYNC_SKIP.test(k);
+    if (!local && NAS.nasReadOnly()) { NAS.readOnlyBlocked(); return; }
+    localStorage.setItem(k, JSON.stringify(v)); if (!local) { ACT.dirty = true; ACT.nasDirty = true; } }
     // v1.5.0: voller Gerätespeicher wird nicht mehr verschwiegen (vorher ging die Änderung lautlos verloren)
     catch (e) { if (isQuotaErr(e)) lsFull(k); else console.warn("Speichern fehlgeschlagen:", k, e?.message); } }
 };
@@ -13173,8 +13176,9 @@ const dkCfg = () => ({ ...DK_DEF, ...ls.get("bkDiskCfg", {}) });
 async function dkDir() { const d = ls.get("bkDiskDir", ""); if (d) return d; const def = await native("bk_default_dir"); ls.set("bkDiskDir", def); return def; }
 async function diskBackup(reason, { store, txs, docs, at }) {
   const c = dkCfg(), dir = await dkDir(), items = [];
-  for (const d of docs) { let file = null; if (c.files) { const b = await db.getFile(d.id).catch(() => null); if (b) file = await blobToBase64(b); } items.push({ doc: d, file }); }
-  const data = JSON.stringify({ version: 5, exported: at, auto: true, disk: true, withFiles: !!c.files, store, txs, items });
+  const withFiles = !!c.files && !NAS.nasOn();   // mit NAS liegen die Dateien dort – sie würden sonst alle aufs Gerät geladen
+  for (const d of docs) { let file = null; if (withFiles) { const b = await db.getFile(d.id).catch(() => null); if (b) file = await blobToBase64(b); } items.push({ doc: d, file }); }
+  const data = JSON.stringify({ version: 5, exported: at, auto: true, disk: true, withFiles, store, txs, items });
   const l = new Date(at), p2 = (n) => String(n).padStart(2, "0");
   const name = `findocu-auto-${l.getFullYear()}-${p2(l.getMonth() + 1)}-${p2(l.getDate())}_${p2(l.getHours())}-${p2(l.getMinutes())}-${p2(l.getSeconds())}${reason === "manuell" ? "-manuell" : ""}.json`;
   await native("bk_write", { dir, name, data, keep: Math.max(1, +c.keep || 10) });
@@ -13249,6 +13253,8 @@ function useAutoBackup() {
   useEffect(() => {
     let dead = false, first = true;
     const check = async () => {
+      // v1.5.0: mit eigener NAS sichert der Server (Export, Datenbank-Sicherung, verschlüsseltes Backup, Papierkorb) – am Gerät entstehen keine automatischen Kopien mehr
+      if (NAS.nasOn()) return;
       const iv = ls.get("autoBackup", "taeglich"); if (iv === "aus" || !AB_MS[iv]) return;
       const last = [ls.get("lastAutoBackup", ""), ls.get("lastAutoCheck", "")].filter(Boolean).sort().pop(), age = last ? Date.now() - new Date(last) : Infinity;
       if (age >= AB_MS[iv] || (iv === "start" && first && age > 10 * 60e3)) { try { if (!dead) await createAutoBackup(iv === "start" ? "start" : "auto"); } catch {} }
@@ -13331,10 +13337,17 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
     navigator.storage?.estimate?.().then((e) => setQuota(e)).catch(() => {});
     navigator.storage?.persisted?.().then(setPersist).catch(() => {}); }, [abVer, docs.length]);
   async function exportBackup() {
+    // v1.5.0: sehr große Archive passen nicht in eine einzelne Backup-Datei (Speicherfehler) – vorher fragen; mit NAS liegen die Dateien ohnehin dort
+    const total = docs.reduce((n, d) => n + (d.size || 0), 0), big = total > 300 * 1048576;
+    let withFiles = true;
+    if (NAS.nasOn() || big) {
+      const r = await uiAsk(`${NAS.nasOn() ? "Deine Dokument-Dateien liegen auf der NAS und werden dort gesichert (auch verschlüsselt)." : `Deine Dokument-Dateien sind zusammen ca. ${Math.round(total / 1048576)} MB groß – das ist für eine einzelne Backup-Datei meist zu viel.`}\n\nBackup ohne Original-Dateien erstellen? Es enthält dann alle Angaben, Buchungen, Rechnungen und Einstellungen.`, { ok: "Ohne Dateien (empfohlen)", cancel: "Mit Dateien versuchen" });
+      withFiles = !r;
+    }
     setBusy(true);
     try {
       const out = [];
-      for (const d of docs) { const b = await db.getFile(d.id); out.push({ doc: d, file: b ? await blobToBase64(b) : null }); }
+      for (const d of docs) { const b = withFiles ? await db.getFile(d.id) : null; out.push({ doc: d, file: b ? await blobToBase64(b) : null }); }
       // alle App-Einstellungen und Firmendaten (Rechnungen, Kunden, Artikel, Verträge, Design …) – ohne Zugangscode und Zwischenstände
       const store = {};
       for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!BACKUP_SKIP.test(k)) store[k] = localStorage.getItem(k); }
@@ -13345,16 +13358,31 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
         `findocu-backup-${todayISO()}${enc ? "-verschluesselt" : ""}.json`);
       ls.set("lastExtBackup", new Date().toISOString()); setAbVer((v) => v + 1); setBkOpen(false);
       if (enc) { setBkPw(""); setBkPw2(""); notify("Verschlüsseltes Backup erstellt – Passwort gut aufbewahren, ohne es ist das Backup nicht lesbar"); }
-    } catch (e) { notify("Backup fehlgeschlagen: " + e.message); }
+    } catch (e) { /RangeError|Invalid string length|out of memory|allocation/i.test(String(e?.name) + String(e?.message)) ? uiAlert("Das Backup ist zu groß für eine einzelne Datei.\n\nBitte noch einmal starten und „Ohne Dateien“ wählen – die Original-Dateien sicherst du über den Backup-Ordner (Mac/Windows) oder das verschlüsselte Backup der NAS.") : notify("Backup fehlgeschlagen: " + e.message); }
     finally { setBusy(false); }
   }
   async function importBackup(file, pw) {
+    if (RO()) return notify("NAS nicht erreichbar – nur lesen. Ein Backup kann jetzt nicht eingespielt werden.");
     setBusy(true);
     try {
       let j = JSON.parse(await file.text());
       if (j.findocu === "backup-enc-v1") {
         if (!pw) { setBkFile(file); setBusy(false); return; }
         j = JSON.parse(await decryptBackup(j, pw)); setBkFile(null); setBkImpPw("");
+      }
+      // v1.5.0: wählen, ob der Stand des Backups den jetzigen ERSETZT oder nur ergänzt (vorher wurde immer nur ergänzt, obwohl „überschrieben“ dastand)
+      if (j.store) {
+        const cnt = `${(j.items || []).length} Dokumente, ${(j.txs || []).length} Buchungen`;
+        const replace = await uiAsk(`Backup vom ${fmtStamp(j.exported)} (${cnt}) einspielen.\n\n„Ersetzen“: FinDocu hat danach genau den Stand des Backups. Was seither dazugekommen ist, wird entfernt.${NAS.nasOn() ? " Das gilt dann auch für die NAS (dort 30 Tage im Server-Papierkorb)." : ""}\n\n„Nur ergänzen“: nichts wird gelöscht. Einträge aus dem Backup kommen dazu bzw. überschreiben gleiche Einträge.`, { ok: "Ersetzen", cancel: "Nur ergänzen" });
+        if (replace) {
+          if (!(await uiAsk("Wirklich ersetzen? Der jetzige Stand auf diesem Gerät wird verworfen.", { ok: "Ja, ersetzen", cancel: "Abbrechen" }))) { setBusy(false); return; }
+          const keepFiles = (j.items || []).every((x) => !x.file);   // Backup ohne Dateien → vorhandene Dateien der Dokumente behalten, die es im Backup gibt
+          const ids = new Set((j.items || []).map((x) => x.doc?.id));
+          for (const d of await db.allDocs()) if (!ids.has(d.id) || !keepFiles) { if (!ids.has(d.id)) { await db.delDoc(d.id); await db.delFile(d.id).catch(() => {}); } }
+          const old = await db.allTx(); if (old.length) await db.delTxs(old.map((t) => t.id));
+          const keys = []; for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+          for (const k of keys) if (!BACKUP_SKIP.test(k) && !SYNC_SKIP.test(k) && !(k in j.store)) localStorage.removeItem(k);
+        }
       }
       let n = 0;
       for (const { doc, file: f } of j.items || []) { if (f) await db.putFile(doc.id, base64ToBlob(f, doc.mimeType)); await db.putDoc(doc); n++; }

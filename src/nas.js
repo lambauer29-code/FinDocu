@@ -190,6 +190,8 @@ export const nasPush = once(async (db, { onStep = () => {}, all = false, confirm
     for (const [i, v] of Object.entries(items)) if (all || b[i] !== v) { changes.push(all ? { c: col, i, v } : { c: col, i, v, p: fp(b[i]) }); if (col === "docs") changedDocs.add(i); }
   }
   let delDocs = [], conflicts = 0;
+  // was nicht (mehr) abgeglichen wird (geräte-eigene Einstellungen), wird am Server nicht gelöscht – nur nicht mehr angefasst
+  for (const col of Object.keys(base.data)) if (!dataKey(col)) delete base.data[col];
   for (const [col, items] of Object.entries(base.data)) for (const i of Object.keys(items)) if (!L[col] || L[col][i] === undefined) { changes.push({ c: col, i, v: null, p: fp(items[i]) }); if (col === "docs") delDocs.push(i); }
   // v1.5.0: Schutz am Gerät – ist hier plötzlich fast alles weg (geleertes Gerät, Browserdaten gelöscht), wird NICHT gelöscht, sondern nachgefragt
   const nDel = changes.filter((ch) => ch.v == null).length, nBase = Object.values(base.data).reduce((n, o) => n + Object.keys(o).length, 0);
