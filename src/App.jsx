@@ -2504,7 +2504,19 @@ function AppMain() {
     const lb = latestBalance(list, meta);
     if (lb) setAccounts((l) => l.map((a) => (a.id === accountId && a.kind !== "cash" && (!a.openingDate || lb.date >= a.openingDate)
       ? { ...a, opening: lb.amount, openingDate: lb.date, openingAt: stamp } : a)));
-    const fresh = withMeta.filter((t) => !existing.has(t.id));
+    let fresh = withMeta.filter((t) => !existing.has(t.id));
+    // v1.5.0: derselbe Zeitraum in einem anderen Format (z. B. erst CSV, dann CAMT/PDF) hat andere Texte – der normale Dubletten-Schutz greift dann nicht.
+    // Deshalb zusätzlich je Konto vergleichen: gleiches Datum + gleicher Betrag, und zwar der Anzahl nach (zwei gleiche Einkäufe am selben Tag bleiben zwei).
+    const dk = (t) => (t.date || "") + "|" + Math.round((+t.amount || 0) * 100);
+    const have = {}; for (const t of current) if (t.accountId === accountId) have[dk(t)] = (have[dk(t)] || 0) + 1;
+    for (const t of withMeta) if (existing.has(t.id) && have[dk(t)] > 0) have[dk(t)]--;   // exakt wiedererkannte zählen nicht doppelt
+    const likely = []; for (const t of fresh) { const k = dk(t); if (have[k] > 0) { have[k]--; likely.push(t); } }
+    let skipped = 0;
+    if (likely.length && (likely.length >= 2 || likely.length === fresh.length)) {
+      const ex = likely.slice(0, 3).map((t) => `${fmtDate(t.date)} · ${fmtMoney(t.amount, t.currency)} · ${(t.counterparty || t.purpose || "").slice(0, 40)}`).join("\n");
+      const skip = await uiAsk(`${likely.length} von ${fresh.length} neuen Buchungen gibt es auf diesem Konto schon mit gleichem Datum und gleichem Betrag – vermutlich derselbe Zeitraum aus einer anderen Datei.\n\n${ex}${likely.length > 3 ? "\n…" : ""}\n\nDiese ${likely.length} überspringen?`, { ok: "Überspringen", cancel: "Trotzdem importieren" });
+      if (skip) { const s = new Set(likely); fresh = fresh.filter((t) => !s.has(t)); skipped = likely.length; }
+    }
     let all = [...current, ...fresh];
     const links = matchInvoices(active, all);
     const linkMap = Object.fromEntries(links.map((l) => [l.txId, l.docId]));
