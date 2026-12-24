@@ -119,7 +119,23 @@ async function placeFile(id) {
 const csvCell = (v) => { if (v == null) return ""; const s = typeof v === "object" ? JSON.stringify(v) : String(v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 function toCsv(rows) {
   const cols = []; for (const r of rows) for (const k of Object.keys(r)) if (!cols.includes(k)) cols.push(k);
-  return "﻿" + [cols.join(";"), ...rows.map((r) => cols.map((k) => csvCell(r[k])).join(";"))].join("\r\n") + "\r\n";
+  return "\ufeff" + [cols.join(";"), ...rows.map((r) => cols.map((k) => csvCell(r[k])).join(";"))].join("\r\n") + "\r\n";
+}
+// v1.5.0: verschachtelte Felder lesbar machen – Unterfelder werden eigene Spalten („kunde.name“), Listen einfacher Werte
+// stehen mit Komma in einer Zelle, Listen von Einträgen (z. B. Rechnungspositionen) kommen in eine eigene Tabelle
+// „<name>-<feld>.csv“ mit der Spalte „zu“ (id des Haupteintrags). sub = { feld: [zeilen] } wird dabei gefüllt.
+const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+function flatRow(o, sub, parentId, pre = "", depth = 0, out = {}) {
+  for (const [k, v] of Object.entries(o)) {
+    const key = pre + k;
+    if (v == null) out[key] = "";
+    else if (isObj(v)) { if (depth < 3) flatRow(v, sub, parentId, key + ".", depth + 1, out); else out[key] = JSON.stringify(v); }
+    else if (Array.isArray(v)) {
+      if (v.length && v.every(isObj)) { (sub[key] ||= []).push(...v.map((x, n) => ({ zu: parentId, nr: n + 1, ...flatRow(x, {}, parentId, "", 3) }))); out[key] = v.length + " Einträge (siehe eigene Tabelle)"; }
+      else out[key] = v.map((x) => (x != null && typeof x === "object" ? JSON.stringify(x) : String(x ?? ""))).join(", ");
+    } else out[key] = typeof v === "string" && v.length > 30000 ? v.slice(0, 200) + " … (gekürzt, vollständig in findocu-gesamt.json)" : v;
+  }
+  return out;
 }
 export async function runExport(stamp = new Date().toLocaleDateString("sv-SE")) {
   const out = path.join(DIR.exp, stamp); await fsp.mkdir(out, { recursive: true });
@@ -128,9 +144,22 @@ export async function runExport(stamp = new Date().toLocaleDateString("sv-SE")) 
   const state = {};
   for (const [c, list] of Object.entries(byC)) {
     state[c] = Object.fromEntries(list.map((r) => [r.i, r.v]));
-    const rows = []; for (const r of list) { if (r.i.startsWith("__")) continue; let o; try { o = JSON.parse(r.v); } catch { o = r.v; } rows.push(o && typeof o === "object" && !Array.isArray(o) ? { id: r.i, ...o } : { id: r.i, wert: r.v }); }
+    const rows = [], sub = {};
+    for (const r of list) {
+      if (r.i === "__order") continue;
+      let o; try { o = JSON.parse(r.v); } catch { o = r.v; }
+      if (r.i === "__") {   // einzelner Wert (z. B. Firmendaten, Fahrtenbuch): steht doppelt verpackt als Text
+        if (typeof o === "string") { try { o = JSON.parse(o); } catch {} }
+        if (isObj(o)) rows.push(flatRow(o, sub, "")); else if (Array.isArray(o)) rows.push(...o.map((x, n) => (isObj(x) ? { nr: n + 1, ...flatRow(x, sub, n + 1) } : { nr: n + 1, wert: x }))); else rows.push({ wert: o });
+        continue;
+      }
+      if (c === "docs" && isObj(o)) delete o.thumb;
+      rows.push(isObj(o) ? { id: r.i, ...flatRow(o, sub, r.i) } : { id: r.i, wert: r.v });
+    }
+    const base = safe(c.replace(/^ls:/, ""), 60) || "daten";
+    for (const [k, list2] of Object.entries(sub)) if (list2.length) await fsp.writeFile(path.join(out, `${base}-${safe(k, 40)}.csv`), toCsv(list2));
     if (c === "docs") { const fl = Object.fromEntries(db.prepare("SELECT id,rel FROM files").all().map((f) => [f.id, f.rel])); for (const r of rows) { r.datei = fl[r.id] ? path.join("Dokumente", fl[r.id]) : ""; delete r.thumb; } }
-    if (rows.length) await fsp.writeFile(path.join(out, `${safe(c.replace(/^ls:/, ""), 60) || "daten"}.csv`), toCsv(rows));
+    if (rows.length) await fsp.writeFile(path.join(out, `${base}.csv`), toCsv(rows));
   }
   await fsp.writeFile(path.join(out, "findocu-gesamt.json"), JSON.stringify({ app: "FinDocu", server: VERSION, at: new Date().toISOString(), state }));
   const bak = path.join(DIR.bak, `findocu-${stamp}.db`);
@@ -253,7 +282,7 @@ function auth(req) {
 const ROUTES = [];
 const route = (method, re, needAuth, fn) => ROUTES.push({ method, re, needAuth, fn });
 
-route("GET", /^\/nas\/v1\/status$/, false, (req, res) => send(res, 200, { app: "FinDocu-NAS", version: VERSION, setup: !metaGet("pw"), seq: +metaGet("seq") || 0, lastExport: metaGet("lastExport"), features: ["versions", "trash", "counter", "gzip", "backup"] }));
+route("GET", /^\/nas\/v1\/status$/, false, (req, res) => send(res, 200, { app: "FinDocu-NAS", setup: !metaGet("pw"), ...(auth(req) ? { version: VERSION, seq: +metaGet("seq") || 0, lastExport: metaGet("lastExport"), features: ["versions", "trash", "counter", "gzip", "backup"] } : {}) }));   // v1.5.0: Version/Stand nur für angemeldete Geräte
 
 route("POST", /^\/nas\/v1\/setup$/, false, async (req, res) => {
   if (metaGet("pw")) return fail(res, 409, "Passwort ist schon festgelegt");
@@ -506,7 +535,8 @@ async function serveApi(req, res, name) {
     end: (t) => { res.writeHead(code, hdr); res.end(t); }
   };
   if (name === "cal") return calHandler(vreq, vres);
-  if (name === "health") return vres.status(200).json({ ok: true, nas: true, version: VERSION, key: !!env.ANTHROPIC_API_KEY, claudeKey: !!env.ANTHROPIC_API_KEY, tokenRequired: true, model: env.CLAUDE_MODEL || "claude-sonnet-5-6", tokenOk: authed, calendar: true });
+  // v1.5.0: ohne Anmeldung nur „läuft, Anmeldung nötig“ – Version, Schlüssel und Modell erst für angemeldete Geräte
+  if (name === "health") return vres.status(200).json({ ok: true, nas: true, tokenRequired: true, tokenOk: authed, ...(authed ? { version: VERSION, key: !!env.ANTHROPIC_API_KEY, claudeKey: !!env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL || "claude-sonnet-5-6", calendar: true } : {}) });
   if (!authed) return vres.status(401).json({ error: "Nicht angemeldet" });
   const h = await loadApi(name);
   if (!h) return vres.status(404).json({ error: `Funktion /api/${name} ist auf der NAS nicht vorhanden` });

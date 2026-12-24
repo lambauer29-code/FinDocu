@@ -128,8 +128,15 @@ mod tests {
 pub fn reveal_file(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+    // v1.5.0: Der Explorer liest seine Befehlszeile selbst. Rust setzt ein Argument mit Leerzeichen als Ganzes in
+    // Anführungszeichen ("/select,C:\Meine Dateien\x.pdf") – damit öffnete der Explorer nur „Dokumente“.
+    // Richtig ist: /select,"C:\Meine Dateien\x.pdf" (nur der Pfad in Anführungszeichen, mit \ statt /).
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(format!("/select,{}", path)).spawn();
+    let r = {
+        use std::os::windows::process::CommandExt;
+        let p = path.replace('/', "\\").replace('"', "");
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", p)).spawn()
+    };
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(Path::new(&path).parent().unwrap_or(Path::new("/"))).spawn();
     r.map(|_| ()).map_err(|e| e.to_string())

@@ -1930,7 +1930,17 @@ function Win({ id, onClose, children, className = "", defW, small = false, cente
   }, [ask]);
   const doSave = () => {
     const btn = [...(rootRef.current?.querySelectorAll(".btn.primary") || [])].find((b) => !b.disabled && !b.closest(".winguard"));
-    btn?.click(); setAsk(false); setTimeout(() => onClose(), 0);
+    // v1.5.0: erst schließen, wenn das Speichern nicht gescheitert ist (NAS weg/nur lesen, Speicher voll, Rückfrage oder Fehlermeldung offen) –
+    // vorher wurde sofort geschlossen und die Eingabe war weg
+    let failed = false; const bad = () => { failed = true; };
+    addEventListener("findocu-nas-blocked", bad); addEventListener("unhandledrejection", bad); addEventListener("error", bad);
+    const dlgBefore = document.querySelectorAll(".uidlg-bg").length;
+    btn?.click(); setAsk(false);
+    setTimeout(() => {
+      removeEventListener("findocu-nas-blocked", bad); removeEventListener("unhandledrejection", bad); removeEventListener("error", bad);
+      if (failed || document.querySelectorAll(".uidlg-bg").length > dlgBefore) return;   // Fenster bleibt offen, Eingaben bleiben erhalten
+      onClose();
+    }, 400);
   };
   const canSave = () => [...(rootRef.current?.querySelectorAll(".btn.primary") || [])].some((b) => !b.disabled && !b.closest(".winguard"));
   const guard = ask && (
@@ -12973,7 +12983,7 @@ function NasSettings({ notify }) {
           <label>Adresse<input value={url} onChange={(e) => { setUrl(e.target.value); setProbe(null); }} placeholder="https://nas.tailxxxx.ts.net:8443" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} /></label>
           {!probe && <div className="actions"><button className="btn primary" disabled={!url.trim() || !!busy} onClick={check}>Verbindung prüfen</button></div>}
           {probe && <>
-            <p className="small">✓ FinDocu-Server {probe.version} gefunden{probe.setup ? " – noch nicht eingerichtet. Lege jetzt das Server-Passwort fest (mindestens 8 Zeichen)." : "."}</p>
+            <p className="small">✓ FinDocu-Server gefunden{probe.setup ? " – noch nicht eingerichtet. Lege jetzt das Server-Passwort fest (mindestens 8 Zeichen)." : "."}</p>
             <label>Gerätename<input value={name} onChange={(e) => setName(e.target.value)} /></label>
             <label>{probe.setup ? "Neues Server-Passwort" : "Server-Passwort"}<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={probe.setup ? "new-password" : "current-password"} /></label>
             {probe.setup && <label>Passwort wiederholen<input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" /></label>}
@@ -13618,12 +13628,12 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
         {health && (
           <div className="healthbox">
             {health.error ? <p className="red">✕ {health.error}</p> : health.nas ? <>
-              <p className={health.claudeKey ? "ok" : "red"}>{health.claudeKey ? "✓ NAS-Server " + health.version + " – Claude-Schlüssel ist hinterlegt (" + health.model + ")" : "✕ ANTHROPIC_API_KEY fehlt auf der NAS – in docker-compose.yml eintragen und Container neu starten"}</p>
+              {health.tokenOk && <p className={health.claudeKey ? "ok" : "red"}>{health.claudeKey ? "✓ NAS-Server " + health.version + " – Claude-Schlüssel ist hinterlegt (" + health.model + ")" : "✕ ANTHROPIC_API_KEY fehlt auf der NAS – in docker-compose.yml eintragen und Container neu starten"}</p>}
               <p className={health.tokenOk ? "ok" : "red"}>{health.tokenOk ? "✓ Gerät ist an der NAS angemeldet" : "✕ Nicht angemeldet – unter Backup → Eigener Server (NAS) anmelden"}</p>
             </> : <>
-              <p className={health.key ? "ok" : "red"}>{health.key ? `✓ Claude-API-Key ist ${srvWo()} hinterlegt` : `✕ ANTHROPIC_API_KEY fehlt ${srvWo()}`}</p>
+              {health.tokenOk && <p className={health.key ? "ok" : "red"}>{health.key ? `✓ Claude-API-Key ist ${srvWo()} hinterlegt` : `✕ ANTHROPIC_API_KEY fehlt ${srvWo()}`}</p>}
               <p className={health.tokenOk ? "ok" : "red"}>{!health.tokenRequired ? "⚠︎ Kein APP_TOKEN gesetzt – jeder mit der URL könnte deinen Key nutzen" : health.tokenOk ? "✓ App-Token stimmt" : "✕ App-Token stimmt nicht mit APP_TOKEN in Vercel überein"}</p>
-              {(!health.key || (health.tokenRequired && !health.tokenOk)) && <p className="muted small">{NAS.nasApiOn() ? "Mit NAS: den Schlüssel in der Datei docker-compose.yml auf der NAS eintragen (ANTHROPIC_API_KEY) und das Projekt im Container Manager neu erstellen." : "Vercel → Projekt → Settings → Environment Variables eintragen, danach unter Deployments → ⋯ → Redeploy (neue Variablen gelten erst nach einem neuen Deployment)."}</p>}
+              {((health.tokenOk && !health.key) || (health.tokenRequired && !health.tokenOk)) && <p className="muted small">{NAS.nasApiOn() ? "Mit NAS: den Schlüssel in der Datei docker-compose.yml auf der NAS eintragen (ANTHROPIC_API_KEY) und das Projekt im Container Manager neu erstellen." : "Vercel → Projekt → Settings → Environment Variables eintragen, danach unter Deployments → ⋯ → Redeploy (neue Variablen gelten erst nach einem neuen Deployment)."}</p>}
             </>}
           </div>
         )}
@@ -13724,6 +13734,13 @@ async function serverNo(key, localNext) {
   if (!NAS.nasOn()) return localNext;
   const n = await NAS.nasCounter(key, localNext - 1);
   return n == null ? localNext : n;
+}
+// v1.5.0: Kunden-/Artikelnummer beim ERSTEN Speichern vom Server holen (nur automatisch vergebene Nummern der Form Präfix+Ziffern;
+// selbst eingetippte bleiben). Ohne NAS unverändert. Gibt null zurück, wenn die NAS gerade nicht antwortet.
+async function serverRecNo(key, prefix, number) {
+  if (!NAS.nasOn() || !number || !String(number).startsWith(prefix) || !/^\d+$/.test(String(number).slice(prefix.length))) return number;
+  try { const n = await serverNo(key, parseInt(String(number).slice(prefix.length), 10)); return prefix + String(n).padStart(3, "0"); }
+  catch { uiAlert(NO_NAS_MSG); return null; }
 }
 const NO_NAS_MSG = "Die fortlaufende Nummer vergibt deine NAS – sie ist gerade nicht erreichbar. Bitte später noch einmal versuchen.";
 function nextInvNumber(list, kind, co, date) {
@@ -15655,7 +15672,10 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
   useEdgeBack(() => setSelId(null), !!selC && mob);
   const unmatched = useMemo(() => invoices.filter((i) => i.customer?.name?.trim() && !custOf(i, list)), [invoices, list]);
   const assign = (invId, c) => setInvoices((l) => l.map((x) => (x.id === invId ? { ...x, customer: { ...(x.customer || {}), id: c.id } } : x)));
-  const save = (c) => setList((l) => (l.some((x) => x.id === c.id) ? l.map((x) => (x.id === c.id ? c : x)) : [...l, c]));
+  const save = async (c) => {
+    if (!list.some((x) => x.id === c.id)) { const no = await serverRecNo("cust", "K-", c.number); if (no === null) return; c = { ...c, number: no }; }
+    setList((l) => (l.some((x) => x.id === c.id) ? l.map((x) => (x.id === c.id ? c : x)) : [...l, c]));
+  };
   const nextNo = () => "K-" + String(list.reduce((m, c) => Math.max(m, parseInt(String(c.number || "").replace(/\D/g, ""), 10) || 0), 0) + 1).padStart(3, "0");
   const invMap = useMemo(() => { const m = new Map(); for (const i of invoices) { if (i.kind !== "rechnung" || ["entwurf", "storniert"].includes(i.status)) continue; const c = custOf(i, list); if (c) (m.get(c.id) || m.set(c.id, []).get(c.id)).push(i); } return m; }, [invoices, list]);
   const invOf = (c) => invMap.get(c.id) || [];
@@ -15764,7 +15784,7 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
         <div className="panelhead"><b>Kundendatei</b><XBtn /></div>
         <div className="custwinbody">{detail}</div>
       </Win>, document.querySelector(".app") || document.body)}
-      {assignOpen && <AssignWin items={unmatched} customers={list} onAssign={assign} onNew={(i) => { const c = { id: uid(), type: "Kunde", number: nextNo(), ...i.customer }; c.id = c.id && !list.some((x) => x.id === c.id) ? c.id : uid(); setList((l) => [...l, c]); assign(i.id, c); }} onClose={() => setAssignOpen(false)} />}
+      {assignOpen && <AssignWin items={unmatched} customers={list} onAssign={assign} onNew={async (i) => { const no = await serverRecNo("cust", "K-", nextNo()); if (no === null) return; const c = { id: uid(), type: "Kunde", number: no, ...i.customer }; c.id = c.id && !list.some((x) => x.id === c.id) ? c.id : uid(); setList((l) => [...l, c]); assign(i.id, c); }} onClose={() => setAssignOpen(false)} />}
       {expOpen && <Win id="ctexport" onClose={() => setExpOpen(false)} dirty={false} small>
         <div className="panelhead"><b>Kunden exportieren</b><XBtn /></div>
         <p className="muted small">{shown.length} Kontakt{shown.length === 1 ? "" : "e"}{shown.length !== list.length ? " (aktueller Filter)" : ""} – in welchem Format?</p>
@@ -15773,9 +15793,11 @@ function ContactsPage({ setTab, req = 0, busy, setBusy = () => {} }) {
             <span className="ctsrcico" aria-hidden="true">{ic}</span><span className="grow"><b>{t.join(" ")}</b>{e.sub && <small className="muted block">{e.sub}</small>}</span></button></div>); })}</div>
       </Win>}
       {sources && <ContactSourcesWin onClose={() => setSources(false)} onVcf={() => { setSources(false); vcfRef.current?.click(); }} onPicked={(l) => { setSources(false); setPicked(l.map((c) => ({ ...c, on: true }))); }} />}
-      {picked && <ContactImportWin items={picked} existing={list} onClose={() => setPicked(null)} onImport={(sel) => {
+      {picked && <ContactImportWin items={picked} existing={list} onClose={() => setPicked(null)} onImport={async (sel) => {
         let n = list.reduce((m, c) => Math.max(m, parseInt(String(c.number || "").replace(/\D/g, ""), 10) || 0), 0);
-        setList((l) => [...l, ...sel.map((c) => { const { on, ...rest } = c; return { id: uid(), type: "Kunde", number: "K-" + String(++n).padStart(3, "0"), ...rest }; })]);
+        const add = [];
+        for (const c of sel) { const { on, ...rest } = c; const no = await serverRecNo("cust", "K-", "K-" + String(n + 1).padStart(3, "0")); if (no === null) return; n = Math.max(n + 1, parseInt(no.slice(2), 10) || 0); add.push({ id: uid(), type: "Kunde", number: no, ...rest }); }
+        setList((l) => [...l, ...add]);
         setPicked(null);
       }} />}
       {edit && <ContactEditor c={edit} onSave={save} onDelete={(c) => setList((l) => l.filter((x) => x.id !== c.id))} onClose={() => setEdit(null)} />}
@@ -16416,7 +16438,9 @@ function ArticlesPage({ setTab }) {
   const [scan, setScan] = useState(false);
   const nextNo = () => C.prefix + String(list.reduce((m, a) => Math.max(m, String(a.number || "").startsWith(C.prefix) ? parseInt(a.number.slice(C.prefix.length), 10) || 0 : 0), 0) + 1).padStart(3, "0");
   const usage = (a) => { let n = 0, sum = 0; for (const i of invoices) if (i.kind === "rechnung" && !["entwurf", "storniert"].includes(i.status)) for (const it of i.items || []) if (it.text === a.text) { n++; sum += (Number(it.qty) || 0) * (Number(it.price) || 0); } return { n, sum }; };
-  const save = (a, mv) => { setList((l) => (l.some((x) => x.id === a.id) ? l.map((x) => (x.id === a.id ? a : x)) : [...l, a])); if (mv?.length) ls.set("stockMoves", [...ls.get("stockMoves", []), ...mv]); };
+  const save = async (a, mv) => {
+    if (!list.some((x) => x.id === a.id) && C.autoNo) { const no = await serverRecNo("art:" + C.prefix, C.prefix, a.number); if (no === null) return; a = { ...a, number: no }; }
+    setList((l) => (l.some((x) => x.id === a.id) ? l.map((x) => (x.id === a.id ? a : x)) : [...l, a])); if (mv?.length) ls.set("stockMoves", [...ls.get("stockMoves", []), ...mv]); };
   const allMoves = [...ls.get("stockMoves", []), ...stockSales(list, invoices)];
   const [artCols, setArtCols] = useCols("artikel", ART_COLS);
   const stInfo = (a) => { if (!a.stock) return null; const s = stockAt(a, allMoves); return { s, low: a.min !== "" && a.min != null && s <= Number(a.min), txt: `Bestand ${fmtQty(s)} ${a.unit || ""}` }; };

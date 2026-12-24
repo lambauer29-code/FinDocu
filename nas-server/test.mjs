@@ -24,7 +24,14 @@ ok(fs.existsSync(ABL+"/Dokumente/2026/Rechnungen/2026-03-04 Strom A1 Energie AG.
 [s,r]=await j("POST","/records",{changes:[{c:"tx",i:"t1",v:null}]});
 [s,r]=await j("GET","/records?since="+s1); ok(r.records.length===2&&r.records.some(x=>x.d===1&&x.i==="t1"),"Änderungen seit seq inkl. Löschung");
 [s,r]=await j("GET","/records"); ok(r.full&&r.records.length===2,"Gesamtstand ohne Gelöschte");
+// v1.5.0: verschachtelte Felder im CSV-Export (Unterfelder als Spalten, Positionen als eigene Tabelle)
+[s,r]=await j("POST","/records",{changes:[{c:"ls:invoices",i:"invX",v:JSON.stringify({id:"invX",number:"RE-1",customer:{name:"Huber GmbH",address:"Wels"},tags:["a","b"],items:[{text:"Arbeit",qty:2,price:50},{text:"Material",qty:1,price:9.9}]})},{c:"ls:company",i:"__",v:JSON.stringify({name:"Muster e.U.",bank:{iban:"AT00"}})}]}); ok(s===200,"Testdaten für CSV-Export");
 [s,r]=await j("POST","/export"); ok(s===200,"Export "+JSON.stringify(r));
+if(!ARG_BASE){const ex=ABL+"/Export"; const day=fs.existsSync(ex)?fs.readdirSync(ex).sort().pop():null; const rd=(f)=>{try{return fs.readFileSync(ex+"/"+day+"/"+f,"utf8");}catch{return "";}};
+  const inv=rd("invoices.csv"), it=rd("invoices-items.csv"), co=rd("company.csv");
+  ok(/customer\.name/.test(inv)&&/Huber GmbH/.test(inv)&&/a, b/.test(inv)&&!/\{\"name/.test(inv),"CSV: Unterfelder als Spalten, Listen mit Komma");
+  ok(/zu;nr;text;qty;price/.test(it)&&/invX;2;Material;1;9\.9/.test(it),"CSV: Positionen als eigene Tabelle");
+  ok(/bank\.iban/.test(co)&&/Muster e\.U\./.test(co),"CSV: einzelner Wert (Firmendaten) als Tabelle");}
 ok(fs.readdirSync(ABL+"/"+r.folder).includes("docs.csv")&&fs.readdirSync(ABL+"/_System/Sicherung").length===1,"Export-Dateien + Datenbank-Sicherung vorhanden");
 ok(fs.readFileSync(ABL+"/"+r.folder+"/docs.csv","utf8").includes("Dokumente/2025/Verträge/"),"CSV verweist auf lesbaren Dateipfad");
 // ---- v1.1.0: Versionsprüfung, Papierkorb, Zähler, Löschbremse ----
@@ -79,5 +86,6 @@ const T1=T; T=""; [s,r]=await j("POST","/login",{password:"falsch"}); ok(s===401
 [s,r]=await j("POST","/logout"); T=T1; [s,r]=await j("GET","/devices"); ok(r.devices.length===1,"Abmelden entfernt Gerät");
 const o=await fetch(B+"/status",{method:"OPTIONS",headers:{origin:"https://fido-five.vercel.app","access-control-request-method":"GET"}}); ok(o.headers.get("access-control-allow-origin")==="https://fido-five.vercel.app","CORS für Web-App");
 const o2=await fetch(B+"/status",{headers:{origin:"https://boese.example"}}); ok(!o2.headers.get("access-control-allow-origin"),"fremde Seite ohne CORS");
+{const u=await (await fetch(B+"/status")).json(); ok(u.app==="FinDocu-NAS"&&u.version===undefined&&u.seq===undefined,"status ohne Anmeldung: keine Version, kein Stand"); const [,a]=await j("GET","/status"); ok(!!a.version&&Array.isArray(a.features),"status mit Anmeldung: Version und Funktionen"); const h=await (await fetch(B.replace("/nas/v1","")+"/api/health")).json(); ok(h.key===undefined&&h.model===undefined&&h.tokenOk===false,"health ohne Anmeldung verrät nichts");}
 const tr=await fetch(ROOTURL+"/../../etc/passwd"); ok(!(await tr.text()).includes("root:"),"kein Pfad-Ausbruch");
 console.log(bad?`${bad} Fehler`:"Alles in Ordnung"); server?.close(); process.exit(bad?1:0);
