@@ -696,6 +696,18 @@ const FX_TRIED = new Set();
 const CURRENCIES = ["EUR", "USD", "CHF", "GBP", "CZK", "HUF", "PLN", "SEK", "NOK", "DKK", "RON", "BGN", "TRY", "JPY", "CNY", "CAD", "AUD", "NZD", "HKD", "SGD", "INR", "ZAR", "MXN", "BRL", "ILS", "KRW", "THB", "AED", "ISK"];
 let CUR_DN = null;
 const curName = (c) => { try { CUR_DN = CUR_DN || new Intl.DisplayNames(["de"], { type: "currency" }); return CUR_DN.of(c) || c; } catch { return c; } };
+// v1.5.0: einheitliches Einlesen von Zahlen aus Feldern, die mit Punkt ODER Komma gespeichert sein können („12,5“, „12.5“, „1.234,50“, „1.234.50“).
+// Ein einzelner Punkt gilt hier als Dezimalpunkt (so speichern die Felder); für frei getippte Geldbeträge gibt es parseAmt.
+const numLoose = (x) => {
+  if (typeof x === "number") return x;
+  let t = String(x ?? "").replace(/\s|€/g, ""); if (!t) return NaN;
+  const seps = t.match(/[.,]/g) || [];
+  if (seps.length > 1) { const i = Math.max(t.lastIndexOf(","), t.lastIndexOf(".")), same = seps.every((c) => c === seps[0]);
+    t = same && t.length - i - 1 === 3 ? t.replace(/[.,]/g, "") : t.slice(0, i).replace(/[.,]/g, "") + "." + t.slice(i + 1); }
+  else t = t.replace(",", ".");
+  const v = Number(t); return Number.isFinite(v) ? v : NaN;
+};
+const toNum = (x) => { const v = numLoose(x); return Number.isFinite(v) ? v : 0; };
 const fxNum = (v) => (v == null || v === "" ? null : +String(v).replace(",", ".") > 0 ? +String(v).replace(",", ".") : null);
 async function fetchFx(cur, date) {
   cur = String(cur || "EUR").toUpperCase(); const d = String(date || new Date().toLocaleDateString("sv-SE")).slice(0, 10);
@@ -722,8 +734,8 @@ const fmtFx = (r) => (r ? r.toLocaleString("de-AT", { maximumFractionDigits: r <
 const isSalary = (d) => /lohn|gehalt|bezug/i.test(`${d.docType || ""} ${d.category || ""} ${d.title || ""}`);
 const payAmt = (d) => !d.amount ? null : d.amount.payout ?? (d.direction === "einnahme" && isSalary(d) && d.amount.net ? d.amount.net : d.amount.total);
 const docScope = (d) => d.scope || "privat";
-const astEur = (a) => { const v = Number(String(a?.price ?? "").replace(",", ".")) || 0; return (a?.currency || "EUR") === "EUR" ? v : a.eurAmt > 0 ? a.eurAmt : toEur(v, a.currency, a.fx) ?? v; };   // v0.99.80: Kaufpreis in Euro
-const ctEur = (c) => { const v = Number(String(c?.amount ?? "").replace(",", ".")) || 0; return (c?.currency || "EUR") === "EUR" ? v : c.eurAmt > 0 ? c.eurAmt : toEur(v, c.currency, c.fx) ?? v; };   // v0.99.80
+const astEur = (a) => { const v = toNum(a?.price ?? ""); return (a?.currency || "EUR") === "EUR" ? v : a.eurAmt > 0 ? a.eurAmt : toEur(v, a.currency, a.fx) ?? v; };   // v0.99.80: Kaufpreis in Euro
+const ctEur = (c) => { const v = toNum(c?.amount ?? ""); return (c?.currency || "EUR") === "EUR" ? v : c.eurAmt > 0 ? c.eurAmt : toEur(v, c.currency, c.fx) ?? v; };   // v0.99.80
 const monthlyCost = (c) => (c?.amount && INTERVAL_FACTOR[c.interval] ? ctEur(c) * INTERVAL_FACTOR[c.interval] : 0);
 const Ico = ({ d, size = 18 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>);
@@ -2014,6 +2026,19 @@ function Win({ id, onClose, children, className = "", defW, small = false, cente
   }, [hasExtra]);
   useEffect(() => { const h = () => setRect((r) => clampRect(r)); window.addEventListener("resize", h); return () => window.removeEventListener("resize", h); }, []);
 
+  // v1.5.0: alle Hooks stehen vor dem Handy-Zweig (sonst Absturz, wenn die Breite bei offenem Fenster über 768 px wechselt)
+  const extraRef = useRef(extraW); extraRef.current = extraW;
+  // v1.0.18: Vorschaufenster öffnen sich in der Größe des Dokuments (ganze Seite sichtbar, max. 90 % des Bildschirms) – solange man nicht selbst die Größe ändert
+  const fitAsp = useDocAspect(fitDoc), fitManual = useRef(false);
+  useEffect(() => {
+    if (!fitAsp || fitManual.current || !wide) return;
+    const CH = 108, CW = 36, maxH = Math.round(innerHeight * 0.9), avail = winAvailW(), maxW = Math.round(avail * 0.9);
+    let h = maxH, w = Math.round((h - CH) * fitAsp + CW);
+    if (w > maxW) { w = maxW; h = Math.round((w - CW) / fitAsp + CH); }
+    w = Math.max(320, w); h = Math.max(300, Math.min(maxH, h));
+    setRect(clampRect({ x: Math.round((avail - w) / 2), y: Math.round((innerHeight - h) / 2), w, h }));
+  }, [fitAsp, fitDoc?.id]);
+  const onExtraRef = useRef(onExtraW); onExtraRef.current = onExtraW;
   if (!wide) { const full = /scanner|docprevwin|pdfviewwin|stmtwin|iconeditwin/.test(className); return (
     <WinCtx.Provider value={requestClose}>
     <div className={"sheet msheet " + (full ? "mfull " : "") + className} onClick={requestClose}>
@@ -2048,18 +2073,6 @@ function Win({ id, onClose, children, className = "", defW, small = false, cente
     if (!e.target.closest(".panelhead") || e.target.closest("button,input,select,a,textarea,label")) return;
     track(e, (s, dx, dy) => ({ ...s, x: s.x + dx, y: s.y + dy }));
   };
-  const extraRef = useRef(extraW); extraRef.current = extraW;
-  // v1.0.18: Vorschaufenster öffnen sich in der Größe des Dokuments (ganze Seite sichtbar, max. 90 % des Bildschirms) – solange man nicht selbst die Größe ändert
-  const fitAsp = useDocAspect(fitDoc), fitManual = useRef(false);
-  useEffect(() => {
-    if (!fitAsp || fitManual.current || !wide) return;
-    const CH = 108, CW = 36, maxH = Math.round(innerHeight * 0.9), avail = winAvailW(), maxW = Math.round(avail * 0.9);
-    let h = maxH, w = Math.round((h - CH) * fitAsp + CW);
-    if (w > maxW) { w = maxW; h = Math.round((w - CW) / fitAsp + CH); }
-    w = Math.max(320, w); h = Math.max(300, Math.min(maxH, h));
-    setRect(clampRect({ x: Math.round((avail - w) / 2), y: Math.round((innerHeight - h) / 2), w, h }));
-  }, [fitAsp, fitDoc?.id]);
-  const onExtraRef = useRef(onExtraW); onExtraRef.current = onExtraW;
   const edge = (dir) => (e) => {
     e.stopPropagation(); fitManual.current = true;
     // v1.0.7: rechter Rand ändert die angehängte Vorschau, nicht den Dialog – ausgehend von ihrer sichtbaren Breite
@@ -3337,6 +3350,26 @@ const ITEM_CATS_DEF = ["Lebensmittel", "Getränke", "Obst & Gemüse", "Fleisch &
 const itemCats = () => { const l = ls.get("itemCats", null); return Array.isArray(l) && l.length ? l : ITEM_CATS_DEF; };
 const parseAmt = (x) => { const v = Number(String(x ?? "").replace(/\s|€/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".")); return Number.isFinite(v) ? v : NaN; };
 const amtStr = (v) => (v == null || isNaN(v) ? "" : (Math.round(v * 100) / 100).toFixed(2).replace(".", ","));
+// v1.5.0: Betragsfeld – man tippt frei (auch „12,5“ oder „1.234,50“), übernommen wird die Zahl; beim Verlassen wird sie einheitlich angezeigt.
+// onChange bekommt eine Zahl oder null (leer). Ungültiges (Buchstaben) wird nicht übernommen und rot markiert.
+function AmtInput({ value, onChange, nullAs = null, className = "", ...rest }) {
+  const show = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? "" : amtStr(Number(v)));
+  const [txt, setTxt] = useState(() => show(value)), foc = useRef(false);
+  useEffect(() => { if (!foc.current) setTxt(show(value)); }, [value]);
+  const bad = txt.trim() !== "" && !Number.isFinite(parseAmt(txt));
+  return <input inputMode="decimal" {...rest} className={className + (bad ? " badamt" : "")} value={txt} aria-invalid={bad || undefined}
+    onFocus={(e) => { foc.current = true; rest.onFocus?.(e); }}
+    onChange={(e) => { const t = e.target.value; setTxt(t); if (t.trim() === "") onChange(nullAs); else { const n = parseAmt(t); if (Number.isFinite(n)) onChange(n); } }}
+    onBlur={(e) => { foc.current = false; setTxt(show(value)); rest.onBlur?.(e); }} />;
+}
+// freies Texteingabefeld für Listen (Tags): getippt wird Text, aufgeteilt erst beim Verlassen / Enter
+function ListInput({ value = [], onChange, clean = (t) => t.trim(), ...rest }) {
+  const [txt, setTxt] = useState(() => value.join(", ")), foc = useRef(false);
+  useEffect(() => { if (!foc.current) setTxt((value || []).join(", ")); }, [(value || []).join("\u0001")]);
+  const commit = (t) => onChange([...new Set(t.split(/[,;]/).map(clean).filter(Boolean))]);
+  return <input {...rest} value={txt} onFocus={() => { foc.current = true; }} onChange={(e) => { setTxt(e.target.value); commit(e.target.value); }}
+    onBlur={() => { foc.current = false; setTxt((value || []).join(", ")); }} />;
+}
 const GENERIC_DOC_CATS = ["Rechnungen", "Sonstiges", "Garantie & Kaufbelege", "Verträge"];
 
 // Steuerzeilen aus dem KI-Ergebnis: je Satz (vat_lines) oder aus Netto/USt abgeleitet
@@ -4284,6 +4317,9 @@ function Fahrtenbuch({ accounts, onBook, notify, txs = [], docs = [], onScan, on
     const t = setTimeout(() => pushCalendar(fbCal.key, remIcs(reminders), ls.get("appToken", ""), "FinDocu – Fahrzeuge").then((at) => setFbCal((c) => ({ ...c, at }))).catch(() => {}), 1500);
     return () => clearTimeout(t);
   }, [remSig]);
+  // v1.5.0: Hooks vor dem frühen return (sonst Absturz beim ersten Fahrzeug / beim Löschen des letzten)
+  const [fbS, setFbS, fbDir] = useSortState("fahrtenbuch", "datum");
+  const [prevId, setPrevId] = useState(null), [winPrev, setWinPrev] = useState(null);   // v0.99.11: keine Sofortvorschau mehr, nur übers Auge
   if (!vehicles.length) return (
     <div className="fbpage">
       <section className="tile fbempty">
@@ -4297,7 +4333,6 @@ function Fahrtenbuch({ accounts, onBook, notify, txs = [], docs = [], onScan, on
   );
   const st = fbStats(v, entries);
   const today = todayISO(), month = today.slice(0, 7), year = today.slice(0, 4);
-  const [fbS, setFbS, fbDir] = useSortState("fahrtenbuch", "datum");
   const FB_SORTS = { datum: ["Datum", "neueste zuerst", (a, b) => (b.date + (b.time || "")).localeCompare(a.date + (a.time || "")) || ((+b.km || +b.endKm || 0) - (+a.km || +a.endKm || 0))], neu: SORT_NEW, betrag: ["Betrag", "höchster zuerst", (a, b) => (+b.total || 0) - (+a.total || 0)] };
   const mine = sortList(st.e, FB_SORTS, fbS, fbDir);
   const monthCost = st.e.filter((x) => x.type !== "trip" && x.date.startsWith(month)).reduce((s, x) => s + (+x.total || 0), 0);
@@ -4340,7 +4375,6 @@ function Fahrtenbuch({ accounts, onBook, notify, txs = [], docs = [], onScan, on
     const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\r\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = `Fahrtenbuch_${v.name}_${year}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
-  const [prevId, setPrevId] = useState(null), [winPrev, setWinPrev] = useState(null);   // v0.99.11: keine Sofortvorschau mehr, nur übers Auge
   const docOf = (x) => x.docId && docs.find((d) => d.id === x.docId && !d.deletedAt);
   const openEdit = (x) => setEdit({ ...x, liters: amtStr(x.liters), total: amtStr(x.total), price: x.price != null ? String(x.price).replace(".", ",") : "" });
   const delEntry = async (x) => { if ((await uiAsk(`Eintrag „${x.type === "trip" ? `${x.from || "?"} → ${x.to}` : x.type === "fuel" ? (isElec(x.fuel) ? "Laden" : "Tanken") : x.cat}“ vom ${fmtDate(x.date)} löschen?`))) upd((o) => ({ entries: o.entries.filter((y) => y.id !== x.id) })); };
@@ -11622,7 +11656,7 @@ function StbPackage({ D, txs, accounts, docs, notify, openAsks }) {
           files.push({ name: `07 Kassabuch/${fileSafe(k.name)} ${tag}.pdf`, data: await tablePdf({ title: `Kassabuch ${k.name} – ${label}`, subtitle: co.name || "", landscape: true, kpis: [["Anfangsbestand", fmtMoney(open)], ["Endbestand", fmtMoney(bal)]],
             columns: [{ label: "Nr.", w: 1 }, { label: "Datum", w: 1 }, { label: "Beleg", w: 1.3 }, { label: "Text", w: 4 }, { label: "Kategorie", w: 2 }, { label: "USt %", w: 0.7, align: "right" }, { label: "Einnahmen €", w: 1.2, align: "right" }, { label: "Ausgaben €", w: 1.2, align: "right" }, { label: "Saldo €", w: 1.2, align: "right" }], rows }) }); } }
       if (parts.anlagen) { const as = ls.get("assets", []).filter((a) => (a.scope || "privat") === "firma");
-        if (as.length) files.push({ name: "08 Anlagen Firma.xlsx", data: xlsxBlob([{ name: "Anlagen", head: ["Bezeichnung", "Marke", "Kategorie", "Kaufdatum", "Preis €", "Händler", "Seriennummer", "Notiz"], rows: as.map((a) => [a.name, a.brand || "", a.cat || "", a.date || "", Number(a.price) || "", a.dealer || "", a.serial || "", a.note || ""]) }]) }); }
+        if (as.length) files.push({ name: "08 Anlagen Firma.xlsx", data: xlsxBlob([{ name: "Anlagen", head: ["Bezeichnung", "Marke", "Kategorie", "Kaufdatum", "Preis €", "Händler", "Seriennummer", "Notiz"], rows: as.map((a) => [a.name, a.brand || "", a.cat || "", a.date || "", toNum(a.price) || "", a.dealer || "", a.serial || "", a.note || ""]) }]) }); }
       if (parts.klaerung) {
         if (noBeleg.length) files.push({ name: "09 Fehlende Belege.pdf", data: await tablePdf({ title: `Firmenausgaben ohne Beleg – ${label}`, landscape: true, columns: [{ label: "Datum", w: 1 }, { label: "Konto", w: 1.6 }, { label: "Empfänger", w: 2.4 }, { label: "Zweck", w: 3.4 }, { label: "Betrag €", w: 1.1, align: "right" }], rows: noBeleg.map((r) => [r.t.date, r.acc?.name || "", r.t.counterparty || "", (r.t.purpose || "").slice(0, 120), r.t.amount]) }) });
         const ql = D.rows.filter((r) => r.t.ask && (r.t.ask.state !== "geklärt" || inP(r.t.date)));
@@ -11822,7 +11856,7 @@ function AccountSheet({ init, onSave, onClose, onDelete, hasAtmAccount, txs = []
   const [use, setUse] = useState(init?.use || "privat");
   const defaultName = (k) => (k === "cash" ? "Geldbörse" : k === "savings" ? "Sparbuch" : k === "card" ? "Kreditkarte" : k === "wallet" ? "PayPal" : "");
   function save() {
-    const val = opening === "" ? null : Number(String(opening).replace(/\./g, "").replace(",", "."));
+    const val = opening === "" ? null : parseAmt(opening);
     const changed = !init || (cur == null ? val != null : val == null || Math.abs(val - cur) > 0.004);
     const base = { ...(init || { id: uid() }), kind, name: name.trim(), iban: iban.replace(/\s/g, "").toUpperCase(), ...(kind !== "broker" ? { use } : {}) };
     if (kind === "cash") base.atm = atm;
@@ -11870,7 +11904,7 @@ function CashForm({ init, accounts, categories, onSave, onScan, addCategory, com
   const [att, setAtt] = useState(null); // { file, opts, url }
   const [busy, setBusy] = useState(false);
   const fileRef = useRef();
-  const val = Number(String(amount).replace(/\s/g, "").replace(",", "."));
+  const val = parseAmt(amount);
   const ok = val > 0 && date && text.trim() && !busy;
   const setFile = (file, opts = {}) => setAtt((old) => { if (old?.url) URL.revokeObjectURL(old.url); return file ? { file, opts, url: file.type.startsWith("image/") ? URL.createObjectURL(file) : null } : null; });
   useEffect(() => () => att?.url && URL.revokeObjectURL(att.url), []);
@@ -12009,7 +12043,6 @@ function Detail({ doc, categories, docGroups = [], addCategoryEx, onClose, saveD
   const setDl = (id, patch) => set({ deadlines: d.deadlines.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
   const ext = doc.mimeType === "application/pdf" ? "pdf" : "jpg";
   const safeName = (d.title || "dokument").replace(/[\\/:*?"<>|]/g, "-");
-  const numIn = (v) => { const s = String(v).replace(",", "."); return s === "" ? null : Number(s); };
 
   return (
     <Win dock="doc" tint={tintOf(d)} id="detail" onClose={onClose} center dirty={dirty} className={side ? "detsplit" : ""} extraW={side ? sideW : 0} onExtraW={setSideW}>
@@ -12060,8 +12093,8 @@ function Detail({ doc, categories, docGroups = [], addCategoryEx, onClose, saveD
           <div className="grid4 amtgrid">
             {[["total", "Brutto"], ["net", "Netto"], ["vat", "USt"], ["payout", "Zahlbetrag"]].map(([k, l]) => (
               <label key={k} title={k === "payout" ? "Ausbezahlt / Zahlbetrag – z. B. Netto-Auszahlung beim Lohnzettel" : undefined}>{l}
-                <input inputMode="decimal" value={d.amount?.[k] ?? ""} placeholder={k === "payout" && d.amount ? String(payAmt(d) ?? "") : ""}
-                  onChange={(e) => set({ amount: { currency: "EUR", ...d.amount, [k]: numIn(e.target.value) } })} />
+                <AmtInput value={d.amount?.[k]} placeholder={k === "payout" && d.amount && payAmt(d) != null ? amtStr(payAmt(d)) : ""}
+                  onChange={(n) => set({ amount: { currency: "EUR", ...d.amount, [k]: n } })} />
               </label>
             ))}
           </div>
@@ -12136,7 +12169,7 @@ function Detail({ doc, categories, docGroups = [], addCategoryEx, onClose, saveD
             <div className="grid2">
               <label>Anbieter<input value={d.contract.provider || ""} onChange={(e) => setC({ provider: e.target.value })} /></label>
               <label>Kundennr.<input value={d.contract.customerNumber || ""} onChange={(e) => setC({ customerNumber: e.target.value })} /></label>
-              <label>Betrag<input inputMode="decimal" value={d.contract.amount ?? ""} onChange={(e) => setC({ amount: numIn(e.target.value) })} /></label>
+              <label>Betrag<AmtInput value={d.contract.amount} onChange={(n) => setC({ amount: n })} /></label>
               <label>Intervall
                 <PSelect value={d.contract.interval || ""} onChange={(e) => setC({ interval: e.target.value })}>
                   <option value="">–</option>{Object.keys(INTERVAL_FACTOR).map((k) => <option key={k}>{k}</option>)}
@@ -12149,7 +12182,7 @@ function Detail({ doc, categories, docGroups = [], addCategoryEx, onClose, saveD
         </fieldset>
 
         <label>Tags (mit Komma trennen)
-          <input value={(d.tags || []).join(", ")} onChange={(e) => set({ tags: e.target.value.split(",").map((t) => norm(t).trim()).filter(Boolean) })} />
+          <ListInput value={d.tags || []} clean={(t) => norm(t).trim()} onChange={(tags) => set({ tags })} />
         </label>
 
         <fieldset>
@@ -13305,8 +13338,7 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
         {categories.filter((c) => c !== "Sonstiges").map((c) => (
           <div key={c} className="budrow">
             <span>{c}</span>
-            <input inputMode="decimal" placeholder="€" value={budgets[c] ?? ""}
-              onChange={(e) => { const v = e.target.value.replace(",", "."); setBudgets({ ...budgets, [c]: v === "" ? undefined : Number(v) }); }} />
+            <AmtInput placeholder="€" value={budgets[c]} nullAs={undefined} onChange={(n) => setBudgets({ ...budgets, [c]: n })} />
           </div>
         ))}
       </SetSec></>,
@@ -14408,7 +14440,7 @@ function RemindWin({ inv, co, onDone, onClose }) {
   const level = Math.min((inv.reminders || []).length, dunning().levels.length - 1);
   const lv = dunning().levels[level] || {};
   const [days, setDays] = useState(Number(lv.days) || 7), [fee, setFee] = useState(Number(lv.fee) ? String(lv.fee) : "");
-  const r = { level, date: todayISO(), due: addDays(todayISO(), days), fee: Number(String(fee).replace(",", ".")) || 0 };
+  const r = { level, date: todayISO(), due: addDays(todayISO(), days), fee: toNum(fee) };
   const next = { ...inv, reminders: [...(inv.reminders || []), r] };
   return (
     <Win id="remind" onClose={onClose} small center dirty={false}>
@@ -14476,7 +14508,7 @@ function PayWin({ inv, book, onDone, onClose }) {
   const acc = accs.find((a) => a.id === accountId);
   useEffect(() => { if (acc?.kind === "cash") setMethod("Bar"); else if (method === "Bar") setMethod("Überweisung"); }, [accountId]);
   const num = (inv.number || "").toLowerCase().replace(/\s/g, "");
-  const val = Number(String(amount).replace(/\s/g, "").replace(",", ".")) || 0;
+  const val = parseAmt(amount) || 0;
   // passende Eingänge: gleicher Betrag oder Rechnungsnummer im Text, ab Rechnungsdatum, noch nicht verknüpft
   const cands = (book?.txs || []).filter((t) => t.amount > 0 && !t.invoiceId && t.date >= (inv.date || "") && (!accountId || t.accountId === accountId))
     .map((t) => ({ t, score: (Math.abs(t.amount - total) < 0.01 ? 2 : 0) + (`${t.purpose} ${t.counterparty}`.toLowerCase().replace(/\s/g, "").includes(num) ? 3 : 0) + (norm(t.counterparty).includes(norm(inv.customer?.name || "").split(" ")[0] || "§") ? 1 : 0) }))
@@ -14929,10 +14961,10 @@ function ContractEditor({ c: init, docs, onSave, onDelete, onClose, me }) {
           <div className="panelhead"><b className="clamp">{c.name}{linked.length > 1 ? ` · ${linked.length} Dokumente` : ""}</b><XBtn /></div>
           <SidePreview key={pvDoc.id} d={pvDoc} noPrint tabs={pvTabs} />
         </Win>, document.querySelector(".app") || document.body)}
-      {init.name && (() => { const cd = ctDates(c); return <MHero icon="📑" sub={c.provider || "Vertrag"} title={c.name || "Vertrag"} value={c.amount ? fmtMoney(Number(String(c.amount).replace(",", ".")) || 0, c.currency || "EUR") : null}
+      {init.name && (() => { const cd = ctDates(c); return <MHero icon="📑" sub={c.provider || "Vertrag"} title={c.name || "Vertrag"} value={c.amount ? fmtMoney(toNum(c.amount), c.currency || "EUR") : null}
         pills={[c.interval || "monatlich", cd.cancelBy && { label: "kündbar bis " + fmtDate(cd.cancelBy), cls: "st-open" }, c.cancelledAt && { label: "gekündigt", cls: "st-over" }]} />; })()}
       {(() => { const cd = ctDates(c); return <WinHero icon="📑" title={c.name || "Neuer Vertrag"} scope={<ScopeSelect obj={c} onPick={(p) => set(p)} />}
-        chip={[c.cat, c.interval || (c.amount ? "monatlich" : ""), c.amount && fmtMoney(Number(String(c.amount).replace(",", ".")) || 0, c.currency || "EUR")].filter(Boolean).join(" · ") || null}
+        chip={[c.cat, c.interval || (c.amount ? "monatlich" : ""), c.amount && fmtMoney(toNum(c.amount), c.currency || "EUR")].filter(Boolean).join(" · ") || null}
         hint={[c.provider, c.cancelledAt ? "gekündigt" : cd.cancelBy && "kündbar bis " + fmtDate(cd.cancelBy)].filter(Boolean).join(" · ") || null} />; })()}
       <fieldset><legend>Vertrag</legend>
         <div className="grid2">
@@ -16126,8 +16158,8 @@ function ArticleEditor({ a: init, onSave, onDelete, onClose }) {
   const wasStock = !!ls.get("articles", []).find((x) => x.id === init.id)?.stock;
   const doSave = () => {
     const { initQty, ...n } = a; const mv = [];
-    for (const k of ["ek", "min", "max"]) if (n[k] != null && n[k] !== "") n[k] = Number(String(n[k]).replace(",", ".")) || 0;
-    if (n.stock && !wasStock) { n.stockFrom = n.stockFrom || todayISO(); const q = Number(String(initQty ?? "").replace(",", ".")) || 0;
+    for (const k of ["ek", "min", "max"]) if (n[k] != null && n[k] !== "") n[k] = toNum(n[k]);
+    if (n.stock && !wasStock) { n.stockFrom = n.stockFrom || todayISO(); const q = toNum(initQty ?? "");
       if (q) mv.push({ id: uid(), art: n.id, type: "anfang", qty: q, date: n.stockFrom, note: "Anfangsbestand", created: new Date().toISOString() }); }
     onSave(n, mv); onClose();
   };
@@ -16148,7 +16180,7 @@ function ArticleEditor({ a: init, onSave, onDelete, onClose }) {
     <Win dock="artikel" tint={tintOf("firma")} id="artedit" onClose={onClose} dirty={JSON.stringify(a) !== JSON.stringify(init)}>
       <div className="panelhead"><b>{init.text || "Neuer Artikel"}</b><button className="btn primary" disabled={!a.text?.trim()} onClick={doSave}>Speichern</button><XBtn /></div>
       <WinHero icon="📦" img={a.photo} title={a.text || "Neuer Artikel"} scope={<FirmaPill />} chip={[a.group, a.number].filter(Boolean).join(" · ") || null}
-        hint={[a.price !== "" && a.price != null && fmtMoney(Number(String(a.price).replace(",", ".")) || 0) + (a.unit ? " / " + a.unit : ""), a.stock && "Lagerartikel"].filter(Boolean).join(" · ") || null} />
+        hint={[a.price !== "" && a.price != null && fmtMoney(toNum(a.price)) + (a.unit ? " / " + a.unit : ""), a.stock && "Lagerartikel"].filter(Boolean).join(" · ") || null} />
       <div className="scanrow">
         <label className="grow">EAN / Strichcode<input value={a.ean || ""} inputMode="numeric" placeholder="scannen oder eintippen" onChange={(e) => set({ ean: e.target.value })} /></label>
         <button className="btn" onClick={() => setScan(true)}>📷 Scannen</button>
@@ -16185,7 +16217,7 @@ function ArticleEditor({ a: init, onSave, onDelete, onClose }) {
           <label>Einkaufspreis netto €<input inputMode="decimal" value={a.ek ?? ""} onChange={(e) => set({ ek: e.target.value })} /></label>
           <label>Lieferant<input list="artsup" value={a.supplier || ""} onChange={(e) => set({ supplier: e.target.value })} /><datalist id="artsup">{supList.map((x) => <option key={x} value={x} />)}</datalist></label>
         </div>
-        {a.ek !== "" && a.ek != null && Number(a.price) > 0 && <small className="muted">Marge: {fmtMoney(Number(a.price) - Number(String(a.ek).replace(",", ".")))} ({Math.round((1 - Number(String(a.ek).replace(",", ".")) / Number(a.price)) * 100)} %)</small>}
+        {a.ek !== "" && a.ek != null && toNum(a.price) > 0 && <small className="muted">Marge: {fmtMoney(toNum(a.price) - numLoose(a.ek))} ({Math.round((1 - numLoose(a.ek) / toNum(a.price)) * 100)} %)</small>}
         <label className="check"><input type="checkbox" checked={!!a.stock} onChange={(e) => set({ stock: e.target.checked, autoSales: a.autoSales ?? true })} /> <b>Lagerartikel</b> – Bestand in „Lager & Inventur“ führen</label>
         {a.stock && <>
           <div className="grid2">
@@ -16211,7 +16243,7 @@ function ArticlesPage({ setTab }) {
   const C = artCfg();
   const [edit, setEdit] = useState(null), [q, setQ] = useState(""), [grp, setGrp] = useState("alle");
   const [sort, setSort, sortDir] = useSortState("artikel", "name");
-  const ART_SORTS = { name: ["Name", "A–Z", (x, y) => (x.a.text || "").localeCompare(y.a.text || "", "de")], neu: [SORT_NEW[0], SORT_NEW[1], (x, y) => addedOf(y.a) - addedOf(x.a)], preis: ["Preis", "höchster zuerst", (x, y) => (Number(y.a.price) || 0) - (astEur(x.a))], umsatz: ["Umsatz", "meist verrechnet zuerst", (x, y) => y.u.sum - x.u.sum] };
+  const ART_SORTS = { name: ["Name", "A–Z", (x, y) => (x.a.text || "").localeCompare(y.a.text || "", "de")], neu: [SORT_NEW[0], SORT_NEW[1], (x, y) => addedOf(y.a) - addedOf(x.a)], preis: ["Preis", "höchster zuerst", (x, y) => toNum(y.a.price) - toNum(x.a.price)], umsatz: ["Umsatz", "meist verrechnet zuerst", (x, y) => y.u.sum - x.u.sum] };
   const [scan, setScan] = useState(false);
   const nextNo = () => C.prefix + String(list.reduce((m, a) => Math.max(m, String(a.number || "").startsWith(C.prefix) ? parseInt(a.number.slice(C.prefix.length), 10) || 0 : 0), 0) + 1).padStart(3, "0");
   const usage = (a) => { let n = 0, sum = 0; for (const i of invoices) if (i.kind === "rechnung" && !["entwurf", "storniert"].includes(i.status)) for (const it of i.items || []) if (it.text === a.text) { n++; sum += (Number(it.qty) || 0) * (Number(it.price) || 0); } return { n, sum }; };
@@ -16240,7 +16272,7 @@ function ArticlesPage({ setTab }) {
               {l.map(({ a, u }) => (
                 <MItem key={a.id} icon={<ArtIco a={a} />} title={a.text || "Ohne Bezeichnung"} dim={a.inactive} tags={[a.inactive && "inaktiv", stInfo(a) && { label: stInfo(a).txt, color: stInfo(a).low ? "var(--red)" : undefined }]}
                   sub={[a.number, u.n ? `${u.n}× · ${fmtMoney(u.sum)}` : "noch nicht verrechnet"].filter(Boolean).join(" · ")}
-                  amount={a.price !== "" && a.price != null ? fmtMoney(Number(a.price)) : "—"} amountSub={"pro " + (a.unit || C.defUnit)} onClick={() => setEdit(a)}
+                  amount={a.price !== "" && a.price != null ? fmtMoney(toNum(a.price)) : "—"} amountSub={"pro " + (a.unit || C.defUnit)} onClick={() => setEdit(a)}
                   swipe={{ left: [{ icon: "⧉", label: "Kopie", bg: "#8b5cf6", run: () => setEdit({ ...a, id: uid(), number: C.autoNo ? nextNo() : "", text: (a.text || "") + " (Kopie)" }) }],
                     right: [{ icon: a.inactive ? "▶" : "⏸", label: a.inactive ? "Aktiv" : "Inaktiv", bg: "#64748b", run: () => save({ ...a, inactive: !a.inactive }) }] }} />
               ))}
@@ -16271,7 +16303,7 @@ function ArticlesPage({ setTab }) {
               <ArtIco a={a} size={42} />
               <div className="grow"><b>{a.text || "Ohne Bezeichnung"}</b>{stInfo(a) && <span className={"stpill " + (stInfo(a).low ? "st-over" : "st-open")} style={{ marginLeft: 8 }}>{stInfo(a).txt}</span>}
                 <small className="muted block">{[a.number, a.group, a.loc && "📍 " + a.loc, a.inactive && "inaktiv", u.n ? `${u.n}× verrechnet · ${fmtMoney(u.sum)}` : "noch nicht verrechnet"].filter(Boolean).join(" · ")}</small></div>
-              <div className="right"><b>{a.price !== "" && a.price != null ? fmtMoney(Number(a.price)) : "—"}</b><small className="muted block">pro {a.unit || C.defUnit}</small></div>
+              <div className="right"><b>{a.price !== "" && a.price != null ? fmtMoney(toNum(a.price)) : "—"}</b><small className="muted block">pro {a.unit || C.defUnit}</small></div>
             </div>
           ))}
         </>} table={() => shown.map(({ a, u }) => { const si = stInfo(a); return (
@@ -16280,7 +16312,7 @@ function ArticlesPage({ setTab }) {
               nr: <span className="muted">{a.number || "–"}</span>, grp: a.group || <span className="muted">–</span>,
               stock: si ? <span className={"stpill " + (si.low ? "st-over" : "st-open")}>{fmtQty(si.s)} {a.unit || ""}</span> : <span className="muted">–</span>,
               loc: a.loc ? "📍 " + a.loc : <span className="muted">–</span>,
-              price: <><b className="invamt">{a.price !== "" && a.price != null ? fmtMoney(Number(a.price)) : "—"}</b><small className="muted block">pro {a.unit || C.defUnit}</small></> }} />); })} />
+              price: <><b className="invamt">{a.price !== "" && a.price != null ? fmtMoney(toNum(a.price)) : "—"}</b><small className="muted block">pro {a.unit || C.defUnit}</small></> }} />); })} />
       </section>
       </FitScroll>
       </>)}
@@ -16322,7 +16354,7 @@ function assetDlDocs(list) {
     const done = a.dlDone || [];
     out.push({ id: "as:" + a.id, isAsset: true, astId: a.id, title: [astEmo(a), a.name, a.brand].filter(Boolean).join(" ").trim(),
       sender: a.dealer || "", category: "Garantie & Kaufbelege", docType: "Gerät", direction: "keine", amount: null,
-      summary: [a.serial && "Seriennr. " + a.serial, a.date && "gekauft am " + fmtDate(a.date), a.price && "um " + fmtMoney(Number(a.price), a.currency || "EUR")].filter(Boolean).join(" · "),
+      summary: [a.serial && "Seriennr. " + a.serial, a.date && "gekauft am " + fmtDate(a.date), a.price && "um " + fmtMoney(toNum(a.price), a.currency || "EUR")].filter(Boolean).join(" · "),
       deadlines: [
         ...(pre && pre > a.date ? [{ id: "asdl-pre-" + a.id + "-" + pre, date: pre, label: `Garantie läuft in ${warn} Tagen ab`, done: done.includes(pre) }] : []),
         { id: "asdl-" + a.id + "-" + end, date: end, label: astLabel(a), done: done.includes(end) }
@@ -16363,7 +16395,7 @@ function AssetEditor({ a: init, docs, txs = [], accounts = [], openTx, onLinkTx,
   const [sideW, setSideW] = useState(() => ls.get("astSidePrevW", 520));
   useEffect(() => { const t = setTimeout(() => ls.set("astSidePrevW", sideW), 200); return () => clearTimeout(t); }, [sideW]);
   const openPrev = () => (wideDet && !dockedA ? toggleSide() : setPrevOpen(true));
-  const priceN = Number(String(a.price ?? "").replace(",", ".")) || 0;
+  const priceN = toNum(a.price ?? "");
   const linkedTx = (a.txId && txs.find((t) => t.id === a.txId)) || (a.docId && txs.find((t) => t.docId === a.docId)) || null;
   const sugTx = useMemo(() => { if (linkedTx || !priceN || !a.date) return null; const dw = norm(a.dealer || "").split(/\s+/).filter((x) => x.length > 2);
     const c = txs.filter((t) => t.amount < 0 && Math.abs(Math.abs(t.amount) - priceN) < 0.01 && Math.abs((new Date(t.date) - new Date(a.date)) / 864e5) <= 5)
@@ -16375,8 +16407,8 @@ function AssetEditor({ a: init, docs, txs = [], accounts = [], openTx, onLinkTx,
   return (
     <Win dock="besitz" tint={tintOf(a)} id="astedit" onClose={onClose} dirty={JSON.stringify(a) !== JSON.stringify(init)} className={side ? "detsplit" : ""} extraW={side ? sideW : 0} onExtraW={setSideW}>
       <div className="detbody"><div className="detcol">
-      <div className="panelhead"><b>{init.name || "Neues Gerät"}</b>{doc && <button className={"btn detprevbtn" + (side ? " on" : "")} title="Kaufbeleg-Vorschau" aria-pressed={side} onClick={openPrev}><IcoEye /> <span>Vorschau</span></button>}<button className="btn primary" disabled={!a.name?.trim()} onClick={() => { onSave({ ...a, price: a.price === "" || a.price == null ? "" : Number(String(a.price).replace(",", ".")) || 0 }); onClose(); }}>Speichern</button><XBtn /></div>
-      {init.name && <MHero icon="🛡️" sub={[a.brand, a.cat].filter(Boolean).join(" · ") || "Gerät"} title={a.name || init.name} value={a.price !== "" && a.price != null ? fmtMoney(Number(String(a.price).replace(",", ".")) || 0, a.currency || "EUR") : null}
+      <div className="panelhead"><b>{init.name || "Neues Gerät"}</b>{doc && <button className={"btn detprevbtn" + (side ? " on" : "")} title="Kaufbeleg-Vorschau" aria-pressed={side} onClick={openPrev}><IcoEye /> <span>Vorschau</span></button>}<button className="btn primary" disabled={!a.name?.trim()} onClick={() => { onSave({ ...a, price: a.price === "" || a.price == null ? "" : toNum(a.price) }); onClose(); }}>Speichern</button><XBtn /></div>
+      {init.name && <MHero icon="🛡️" sub={[a.brand, a.cat].filter(Boolean).join(" · ") || "Gerät"} title={a.name || init.name} value={a.price !== "" && a.price != null ? fmtMoney(toNum(a.price), a.currency || "EUR") : null}
         pills={[a.date && "gekauft " + fmtDate(a.date), astEndAll(a) && { label: (astEndAll(a) < todayISO() ? "Garantie abgelaufen " : "Garantie bis ") + fmtDate(astEndAll(a)), cls: astEndAll(a) < todayISO() ? "st-draft" : "st-paid" }]} />}
       <WinHero icon="🛡️" img={a.photo} title={a.name || "Neues Gerät"} scope={<ScopeSelect obj={a} onPick={(p) => set(p)} />}
         chip={[a.cat, a.brand].filter(Boolean).join(" · ") || null}
@@ -16417,7 +16449,7 @@ function AssetEditor({ a: init, docs, txs = [], accounts = [], openTx, onLinkTx,
         <label>Händler<input value={a.dealer || ""} placeholder="z. B. MediaMarkt" onChange={(ev) => tset({ dealer: ev.target.value })} /></label>
         <label>Seriennummer<input value={a.serial || ""} onChange={(ev) => set({ serial: ev.target.value })} /></label>
       </div>
-      {a.currency && a.currency !== "EUR" && <FxRow cur={a.currency} date={a.date || todayISO()} amount={Number(String(a.price ?? "").replace(",", ".")) || null} fx={a.fx} fxDate={a.fxDate} fxSrc={a.fxSrc} eur={a.eurAmt} onPatch={(x) => set({ ...x, eurAmt: x.eur !== undefined ? x.eur : a.eurAmt, eur: undefined })} />}
+      {a.currency && a.currency !== "EUR" && <FxRow cur={a.currency} date={a.date || todayISO()} amount={numLoose(a.price ?? "") || null} fx={a.fx} fxDate={a.fxDate} fxSrc={a.fxSrc} eur={a.eurAmt} onPatch={(x) => set({ ...x, eurAmt: x.eur !== undefined ? x.eur : a.eurAmt, eur: undefined })} />}
       <div className="astwarr">
         <small className="muted">Garantie</small>
         <div className="grid2">
@@ -16471,7 +16503,7 @@ function AssetsPage({ docs, onOpen, onScan, onUpload, notify, calSync, setCalSyn
   const dlDocsA = useMemo(() => assetDlDocs(inScope), [inScope]);
   const calItems = dlDocsA.flatMap((d) => d.deadlines.map((dl) => [dl, d]));
   const newAsset = () => setEdit({ id: uid(), name: "", scope: scope === "firma" ? "firma" : "privat", cat: "Elektronik", date: todayISO(), price: "", warrMonths: ASSET_DEF_WARR, remindDays: 30 });
-  const rows = () => shown.map((a) => [a.name, a.brand || "", a.cat || "", (a.scope || "privat") === "firma" ? "Firma" : "Privat", a.date || "", Number(a.price) || "", a.dealer || "", a.serial || "", astWarr(a) || "", astExtra(a) || "", astOut(a) ? "ausgeschieden" : astState(a), a.note || ""]);
+  const rows = () => shown.map((a) => [a.name, a.brand || "", a.cat || "", (a.scope || "privat") === "firma" ? "Firma" : "Privat", a.date || "", toNum(a.price) || "", a.dealer || "", a.serial || "", astWarr(a) || "", astExtra(a) || "", astOut(a) ? "ausgeschieden" : astState(a), a.note || ""]);
   const head = ["Bezeichnung", "Marke/Modell", "Kategorie", "Bereich", "Kaufdatum", "Kaufpreis €", "Händler", "Seriennr.", "Gewährleistung bis", "Herstellergarantie bis", "Status", "Notiz"];
   const scopeName = scope === "alle" ? "privat-firma" : scope;
   const exportItems = [{ head: `${shown.length} Geräte · ${scope === "alle" ? "Privat & Firma" : scope === "firma" ? "Firma" : "Privat"}` },
@@ -16480,7 +16512,7 @@ function AssetsPage({ docs, onOpen, onScan, onUpload, notify, calSync, setCalSyn
       saveBlob(await tablePdf({ title: "Inventarliste", subtitle: `${scope === "alle" ? "Privat & Firma" : scope === "firma" ? "Firma" : "Privat"} · Stand ${fmtDate(todayISO())}`, landscape: true,
         kpis: [["Geräte", String(shown.length)], ["Kaufwert", fmtMoney(shown.reduce((s, a) => s + astEur(a), 0))], ["In Garantie", String(shown.filter((a) => ["aktiv", "bald"].includes(astState(a))).length)]],
         columns: [{ label: "Bezeichnung", w: 3 }, { label: "Marke / Modell", w: 2 }, { label: "Seriennr.", w: 1.6 }, { label: "Gekauft", w: 1.1 }, { label: "Händler", w: 1.6 }, { label: "Preis €", w: 1.1, align: "right" }, { label: "Garantie bis", w: 1.2 }],
-        sections: Object.entries(by).map(([g, l]) => ({ heading: (ASSET_CATS[g] ? "" : "") + g, rows: l.map((a) => [a.name, a.brand || "", a.serial || "", a.date ? fmtDate(a.date) : "", a.dealer || "", Number(a.price) || "", astEndAll(a) ? fmtDate(astEndAll(a)) : "—"]) })),
+        sections: Object.entries(by).map(([g, l]) => ({ heading: (ASSET_CATS[g] ? "" : "") + g, rows: l.map((a) => [a.name, a.brand || "", a.serial || "", a.date ? fmtDate(a.date) : "", a.dealer || "", toNum(a.price) || "", astEndAll(a) ? fmtDate(astEndAll(a)) : "—"]) })),
         note: "Gewährleistung in Österreich: 2 Jahre ab Übergabe. Eine Herstellergarantie kann länger laufen – es gilt das jeweils spätere Datum.\nFür Versicherungs- oder Steuerzwecke bitte zusätzlich die Original-Kaufbelege aufbewahren." }), `inventarliste-${scopeName}-${todayISO()}.pdf`); } },
     { label: "📊 Excel (.xlsx)", run: () => downloadXlsx(`besitz-${scopeName}-${todayISO()}.xlsx`, [{ name: "Besitz", head, rows: rows() }]) },
     { label: "📄 CSV", run: () => downloadCsv(`besitz-${scopeName}-${todayISO()}.csv`, head, rows()) },
@@ -16510,7 +16542,7 @@ function AssetsPage({ docs, onOpen, onScan, onUpload, notify, calSync, setCalSyn
             {!shown.length && empty}
             {shownV.map((a) => (
               <MItem key={a.id} icon={<AstIco a={a} />} title={a.name} dim={astOut(a)} tags={[(a.scope || "privat") === "firma" && "Firma", a.docId && "📎"]}
-                sub={sub(a)} amount={a.price !== "" && a.price != null ? fmtMoney(Number(a.price)) : "—"} pill={pill(a)} onClick={() => setEdit(a)}
+                sub={sub(a)} amount={a.price !== "" && a.price != null ? fmtMoney(toNum(a.price)) : "—"} pill={pill(a)} onClick={() => setEdit(a)}
                 swipe={{ left: [a.docId && { icon: <IcoEye />, label: "Beleg", bg: "#0ea5e9", run: () => onOpen(a.docId) }],
                   right: [{ icon: "📅", label: "Kalender", bg: "#8b5cf6", run: () => downloadIcs(assetDlDocs([a]).flatMap((d) => d.deadlines.map((dl) => [dl, d])), "garantie.ics") },
                     { icon: astOut(a) ? "▶" : "📤", label: astOut(a) ? "Aktiv" : "Aus", bg: "#64748b", run: () => save({ ...a, soldAt: astOut(a) ? "" : todayISO(), inactive: false }) }] }} />
@@ -16544,7 +16576,7 @@ function AssetsPage({ docs, onOpen, onScan, onUpload, notify, calSync, setCalSyn
                   <AstIco a={a} size={42} />
                   <div className="astmain"><b className="one">{a.name}</b>
                     <small className="muted block one">{[sub(a), a.serial && "Nr. " + a.serial, a.dealer].filter(Boolean).join(" · ")}</small></div>
-                  <div className="r astamt"><b>{a.price !== "" && a.price != null ? fmtMoney(Number(a.price), a.currency || "EUR") : "—"}</b><small className="muted block">{a.date ? fmtDate(a.date) : ""}</small></div>
+                  <div className="r astamt"><b>{a.price !== "" && a.price != null ? fmtMoney(toNum(a.price), a.currency || "EUR") : "—"}</b><small className="muted block">{a.date ? fmtDate(a.date) : ""}</small></div>
                   <div className="aststat" onClick={(e) => e.stopPropagation()}>
                     <span className="astslot astslot1">{stp}</span><span className="astslot astslot2">{(a.scope || "privat") === "firma" && <span className="stpill st-draft astfirma" title="Firma">🏢 Firma</span>}</span>
                     <span className="astacts dactions">
@@ -16560,7 +16592,7 @@ function AssetsPage({ docs, onOpen, onScan, onUpload, notify, calSync, setCalSyn
                 cells={{ name: <><b className="invname">{a.name}</b>{a.serial && <small className="muted block">Nr. {a.serial}</small>}</>, brand: a.brand || <span className="muted">–</span>,
                   date: a.date ? fmtDate(a.date) : <span className="muted">–</span>,
                   warr: astOut(a) ? (a.soldAt ? "ausgeschieden " + fmtDate(a.soldAt) : "ausgeschieden") : end ? (st === "abgelaufen" ? "abgelaufen " + fmtDate(end) : "bis " + fmtDate(end)) : <span className="muted">–</span>,
-                  dealer: a.dealer || <span className="muted">–</span>, price: <b className="invamt">{a.price !== "" && a.price != null ? fmtMoney(Number(a.price), a.currency || "EUR") : "—"}</b>,
+                  dealer: a.dealer || <span className="muted">–</span>, price: <b className="invamt">{a.price !== "" && a.price != null ? fmtMoney(toNum(a.price), a.currency || "EUR") : "—"}</b>,
                   stat: stp, scope: (a.scope || "privat") === "firma" ? <span className="stpill st-draft astfirma">🏢 Firma</span> : <span className="stpill st-draft">👤 Privat</span> }}
                 trail={<span className="astacts dactions">
                   <button type="button" className={d ? "" : "astnone"} disabled={!d} title={d ? "Kaufbeleg ansehen" : "Kein Kaufbeleg"} aria-label="Kaufbeleg ansehen" onClick={stop(() => d && onOpen(d.id))}><IcoEye /></button>
@@ -17109,7 +17141,7 @@ function KassaSetupWin({ kassen, setKassen, entries, sel, setSel, onClose, addNe
   const upd = (id, p) => setList((l) => l.map((k) => (k.id === id ? { ...k, ...p } : k)));
   return (
     <Win id="kbsetup" onClose={onClose} small dirty={JSON.stringify(list) !== JSON.stringify(kassen)}>
-      <div className="panelhead"><b>Kassen verwalten</b><button className="btn primary" onClick={() => { setKassen(list.map((k) => ({ ...k, start: kbR2(String(k.start).replace(",", ".")) }))); if (!list.some((k) => k.id === sel)) setSel(list[0].id); onClose(); }}>Speichern</button><XBtn /></div>
+      <div className="panelhead"><b>Kassen verwalten</b><button className="btn primary" onClick={() => { setKassen(list.map((k) => ({ ...k, start: kbR2(parseAmt(k.start) || 0) }))); if (!list.some((k) => k.id === sel)) setSel(list[0].id); onClose(); }}>Speichern</button><XBtn /></div>
       <p className="muted small">Anfangsbestand und Startdatum können nur geändert werden, solange in der Kasse noch nichts gebucht ist.</p>
       {list.map((k) => (
         <div key={k.id} className="tile kbsetrow">
@@ -17147,11 +17179,11 @@ const ArtIco = ({ a, size = 46 }) => a.photo ? <img className="artphoto" src={a.
 function StockMoveWin({ a, type: t0, st, onSave, onClose }) {
   const [m, setM] = useState({ type: t0 || "eingang", qty: "", date: todayISO(), note: "", ek: a.ek ?? "" });
   const set = (p) => setM((x) => ({ ...x, ...p }));
-  const q = Number(String(m.qty).replace(",", ".")) || 0;
+  const q = toNum(m.qty);
   const delta = m.type === "entnahme" ? -Math.abs(q) : m.type === "korrektur" ? q - st : Math.abs(q);
   return (
     <Win id="stockmove" onClose={onClose} small dirty={!!m.qty}>
-      <div className="panelhead"><b>{a.text}</b><button className="btn primary" disabled={!m.qty || (m.type !== "korrektur" && !q)} onClick={() => { onSave({ id: uid(), art: a.id, type: m.type, qty: delta, date: m.date, note: m.note, ek: m.type === "eingang" && m.ek !== "" ? Number(String(m.ek).replace(",", ".")) : undefined, created: new Date().toISOString() }); onClose(); }}>Buchen</button><XBtn /></div>
+      <div className="panelhead"><b>{a.text}</b><button className="btn primary" disabled={!m.qty || (m.type !== "korrektur" && !q)} onClick={() => { onSave({ id: uid(), art: a.id, type: m.type, qty: delta, date: m.date, note: m.note, ek: m.type === "eingang" && m.ek !== "" ? numLoose(m.ek) : undefined, created: new Date().toISOString() }); onClose(); }}>Buchen</button><XBtn /></div>
       <div className="kbkind">{["eingang", "entnahme", "korrektur"].map((k) => <button key={k} className={"chip" + (m.type === k ? " on" : "")} onClick={() => set({ type: k })}>{MV_TYPES[k][1]} {MV_TYPES[k][0]}</button>)}</div>
       <p className="muted small">Aktueller Bestand: <b>{fmtQty(st)} {a.unit || ""}</b>{a.loc ? " · Lagerort " + a.loc : ""}</p>
       <div className="grid2">
@@ -17619,6 +17651,7 @@ function DunningPage({ setTab, book }) {
 const DUN_COLS = { flex: "cust", trail: 40, cols: [["cust", "Kunde"], ["nr", "Rechnung", 104], ["due", "Fällig", 92], ["since", "Überfällig", 84], ["last", "Gemahnt", 96], ["amt", "Betrag", 96], ["stage", "Frist", 70], ["make", "Erstellen", 170], ["st", "Status", 116], ["acts", "Aktionen", 110]] };
 const DUNH_COLS = { flex: "cust", trail: 190, trailLbl: "Aktionen", cols: [["cust", "Kunde"], ["stage", "Stufe", 130], ["nr", "Rechnung", 120], ["date", "Datum", 104], ["due", "Frist", 104], ["fee", "Spesen", 90], ["amt", "Betrag", 110], ["stat", "Status", 120]] };
 const CSS = `
+input.badamt{border-color:var(--neg,#e5484d)!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--neg,#e5484d) 25%,transparent)}
 :root{color-scheme:light;--bg:#f3f5f9;--card:#ffffff;--card2:#f6f8fb;--line:#e6e9ef;--txt:#0f1b2d;--mut:#6b7686;--acc:#0b63f6;--acc2:#00b3a4;--red:#e5484d;--warn:#e88a00;--ok:#16a34a;
   --shadow:0 1px 2px #0f1b2d0d,0 4px 14px #0f1b2d0f;--hero:linear-gradient(135deg,#0b3d91 0%,#0b63f6 55%,#00b3a4 100%)}
 @media all{:root[data-theme=dark]{color-scheme:dark;--bg:#0d1117;--card:#161b23;--card2:#1c222c;--line:#262d38;--txt:#e8ecf2;--mut:#8b95a5;--acc:#4f8cff;--acc2:#2dd4bf;--red:#ff6b6b;--warn:#ffb648;--ok:#3ecf8e;
