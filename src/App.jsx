@@ -2584,10 +2584,14 @@ function AppMain() {
   belegUi = { link: linkTx, upload: (txId, file) => onFiles([file], { stay: true, linkTx: txId }) };
   const impRef = useRef(null), vcfApp = useRef(null);
   const [sideMiniSet, setSideMiniRaw] = useState(() => ls.get("sideMini", null));
-  const tabletAuto = false; // iPad quer: volle Seitenleiste wie am Mac; iPad hoch: iPhone-Ansicht (siehe index.html)
-  const sideMini = sideMiniSet === null ? tabletAuto : sideMiniSet; // iPad: automatisch nur Symbole, solange nicht selbst umgestellt
+  // iPad quer: volle Seitenleiste wie am Mac; iPad hoch: iPhone-Ansicht ODER (v1.5.0, wählbar) Seitenleiste nur mit Symbolen (siehe index.html)
+  const [tabletAuto, setTabletAuto] = useState(() => document.documentElement.classList.contains("ipad-pside"));
+  useEffect(() => { const h = () => setTabletAuto(document.documentElement.classList.contains("ipad-pside")); addEventListener("findocu-ipad", h); return () => removeEventListener("findocu-ipad", h); }, []);
+  // iPad hochkant mit Seitenleiste: eigene Merk-Einstellung (Standard: nur Symbole) – quer und am Computer gilt weiter „sideMini“
+  const [sideMiniP, setSideMiniP] = useState(() => ls.get("dev:sideMiniP", true));
+  const sideMini = tabletAuto ? sideMiniP : !!sideMiniSet;
   const [sideTip, setSideTip] = useState(null);
-  const setSideMini = (v) => { setSideMiniRaw(v); ls.set("sideMini", v); };
+  const setSideMini = (v) => { if (tabletAuto) { setSideMiniP(v); ls.set("dev:sideMiniP", v); } else { setSideMiniRaw(v); ls.set("sideMini", v); } };
   useEffect(() => { document.documentElement.classList.toggle("side-mini", !!sideMini); }, [sideMini]);
   // Design „Finanz-App-Stil“ ist Standard auf allen Geräten
   useEffect(() => { const c = document.documentElement.classList; c.add("ios", "fg"); }, []);
@@ -6136,7 +6140,8 @@ function DashGrid({ storeKey, widgets, migrate, els, editing = false, setEditing
   const lg = useMedia("(min-width:1024px)"), md = useMedia("(min-width:700px)");
   const cols = lg ? 12 : md ? 6 : 1;
   const wdnd = useDnd((d, over) => setLayout((l) => ({ ...l, order: [...moveBetween({ w: shown }, "w", d.index, "w", over.index).w, ...hiddenIds] })));
-  const spanOf = (id) => (cols === 12 ? wOf(id) : Math.max(1, Math.min(cols, Math.round(wOf(id) / 2))));
+  // v1.5.0: mittlere Breite (700–1023 px, z. B. iPad hochkant mit Seitenleiste) → höchstens zwei Kacheln nebeneinander (vorher drei, Beträge überlappten)
+  const spanOf = (id) => (cols === 12 ? wOf(id) : cols === 6 ? (wOf(id) > 6 ? 6 : 3) : 1);
   // leere Widgets: in der Ansicht unsichtbar, behalten aber ihren Platz (außer ganze Breite) – damit Ansicht = Anpassen-Modus
   const vis = editing ? shown : shown.filter((id) => els[id] || (cols > 1 && spanOf(id) < cols));
   const setW = (id, w) => setLayout((l) => ({ ...l, w: { ...(l.w || {}), [id]: w } }));
@@ -6289,7 +6294,7 @@ function WidgetCell({ id, idx, title, w, h, cols, gap, editing, dnd, dropBefore,
     ro.observe(el); return () => ro.disconnect();
   }, [grid, fixed, gap, editing]);
   useEffect(() => { if (!fixed) onRows?.(autoRows); }, [autoRows, fixed]);
-  const span = cols === 12 ? w : Math.max(1, Math.min(cols, Math.round(w / 2)));
+  const span = cols === 12 ? w : cols === 6 ? (w > 6 ? 6 : 3) : 1;   // v1.5.0: mittlere Breite → höchstens zwei nebeneinander
   const style = !grid ? undefined : place ? { gridColumn: `${place.x + 1} / span ${place.w}`, gridRow: `${place.y + 1} / span ${place.h}` } : { gridColumn: `span ${span}`, gridRow: `span ${fixed ? h : autoRows}` };
   function startResize(e) {
     e.preventDefault(); e.stopPropagation();
@@ -8657,6 +8662,14 @@ function useFlag(key, def) {
   const [v, setV] = useState(() => ls.get(key, def));
   useEffect(() => { const f = () => setV(ls.get(key, def)); addEventListener("findocu-flag", f); return () => removeEventListener("findocu-flag", f); }, []);
   return [v, (n) => { ls.set(key, n); dispatchEvent(new Event("findocu-flag")); }];
+}
+// v1.5.0: iPad im Hochformat – Ansicht wählbar (nur am iPad sichtbar; gilt nur für dieses Gerät)
+function IpadPortraitSetting() {
+  const [v, setV] = useState(() => ls.get("dev:ipadPortrait", "handy"));
+  if (typeof window === "undefined" || !window.__fdIpad?.is) return null;
+  const pick = (k) => { setV(k); ls.set("dev:ipadPortrait", k); window.__fdIpad.set(); };
+  return <div className="switchrow ipadset"><span><b>iPad im Hochformat</b><small className="muted block">Quer bleibt die Ansicht wie am Mac. Hochkant entweder wie am iPhone (große Kacheln, Leiste unten) oder mit schmaler Seitenleiste nur aus Symbolen.</small></span>
+    <span className="seg sm">{[["handy", "Wie am iPhone"], ["leiste", "Seitenleiste"]].map(([k, l]) => <button key={k} type="button" className={v === k ? "on" : ""} onClick={() => pick(k)}>{l}</button>)}</span></div>;
 }
 function useMobileBeta() { return useMedia("(max-width:700px)"); } // Handy-Ansichten sind Standard
 function MobileBetaSetting() {
@@ -13469,6 +13482,7 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
 
   const sections = {
     "darstellung": <><SetSec id="darstellung" title="Darstellung">
+        <IpadPortraitSetting />
         <TabbarSetting />
         <CmpSetting />
         <StmtZoomSetting />

@@ -12,12 +12,17 @@
         var ipad = short >= 744 && short <= 1100 && (matchMedia("(pointer:coarse)").matches || navigator.maxTouchPoints > 1);
         if (!ipad) return;
         var mq = matchMedia("(orientation: portrait)");
+        // v1.5.0: im Hochformat wählbar (Einstellungen → Darstellung): "handy" = wie am iPhone (Standard), "leiste" = Seitenleiste mit Symbolen wie quer
+        function mode() { try { return JSON.parse(localStorage.getItem("dev:ipadPortrait") || '"handy"'); } catch (e) { return "handy"; } }
         function set() {
-          var p = mq.matches;
-          m.setAttribute("content", p ? "width=700, viewport-fit=cover" : base);
-          document.documentElement.classList.toggle("ipad-portrait", p);
-          document.documentElement.classList.toggle("ipad-landscape", !p);
+          var p = mq.matches, side = p && mode() === "leiste";
+          m.setAttribute("content", p && !side ? "width=700, viewport-fit=cover" : base);
+          document.documentElement.classList.toggle("ipad-portrait", p && !side);
+          document.documentElement.classList.toggle("ipad-landscape", !p || side);
+          document.documentElement.classList.toggle("ipad-pside", side);
+          try { window.dispatchEvent(new Event("findocu-ipad")); } catch (e) {}
         }
+        window.__fdIpad = { set: set, is: true };
         set();
         mq.addEventListener ? mq.addEventListener("change", set) : mq.addListener(set);
       })();
