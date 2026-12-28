@@ -12291,7 +12291,7 @@ html[data-theme="light"] nav .accitem .ab.pos,html[data-theme="light"] nav .ab.p
 .privnote{margin-top:12px}.privnote>summary{cursor:pointer;font-weight:600}.privnote ul{margin:8px 0 0;padding-left:18px;display:grid;gap:6px}
 
 /* D10: Zurück-Knopf unten links auf Höhe des Plus-Knopfs (vorher links in der Bildschirmmitte über dem Inhalt) */
-@media (max-width:900px){.floatback{bottom:calc(var(--navgap,96px) - 12px)!important;width:46px!important;height:46px!important}html.jpopen .floatback{bottom:calc(var(--jpsh,40vh) + 14px)!important}}
+@media (max-width:900px){.floatback{bottom:calc(var(--navgap,96px) + 6px)!important;width:46px!important;height:46px!important}html.jpopen .floatback{bottom:calc(var(--jpsh,40vh) + 14px)!important}}
 /* D11: Plus-Knopf kleiner; beim Runterscrollen weicht er aus, beim Hochscrollen kommt er wieder */
 @media (max-width:900px){.fab{width:46px!important;height:46px!important;font-size:24px!important;transition:transform .22s,opacity .22s}html.scrolldown .fab:not(.open){transform:translateY(140px);opacity:0;pointer-events:none}}
 

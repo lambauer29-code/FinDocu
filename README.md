@@ -5,7 +5,8 @@ Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags,
 ## v1.5.1 – iPhone-App: Seitenkopf nicht mehr verdeckt, untere Leiste an der richtigen Stelle
 - **Listen-Seiten (Dokumente, Verträge, Fixkosten, Besitz, Rechnungen, Kunden, Journal):** Die Leiste mit Suche und Filtern deckte in der iPhone-App den Seitenkopf zu – Titel und Kennzahlen waren abgeschnitten. Ursache war ein nach oben gezogener Abdeck-Schatten in Höhe der Statusleiste; jetzt deckt ein fester Streifen nur die Statusleiste selbst ab.
 - **Untere Leiste, ＋ und „Zurück“** standen in der iPhone-App auf kurzen Seiten um die Höhe der Statusleiste zu hoch. Die Web-Ansicht bekommt vom System keinen zusätzlichen Einzug mehr (`contentInsetAdjustmentBehavior = .never` im iOS-Plugin). **Am Gerät noch nicht bestätigt.**
-- Browser, Mac und Windows: keine sichtbare Änderung (dort gibt es keine Statusleisten-Zone).
+- Handy: Der Zurück-Knopf sitzt ein Stück höher und liegt nicht mehr auf dem Rand der unteren Leiste.
+- Browser am Computer, Mac und Windows: keine sichtbare Änderung (dort gibt es keine Statusleisten-Zone).
 
 ## v1.5.0 – Prüfbericht eingebaut, verschlüsseltes Backup, schnellerer Start
 Die ganze App wurde auf Fehler geprüft; alles aus dem Prüfbericht ist eingebaut. NAS-Server jetzt **Version 1.1.0** (Update: neues Paket auf die NAS kopieren und das Projekt im Container Manager **neu erstellen**, weil sich `docker-compose.yml` geändert hat).
