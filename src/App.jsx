@@ -12295,6 +12295,13 @@ html[data-theme="light"] nav .accitem .ab.pos,html[data-theme="light"] nav .ab.p
 /* D11: Plus-Knopf kleiner; beim Runterscrollen weicht er aus, beim Hochscrollen kommt er wieder */
 @media (max-width:900px){.fab{width:46px!important;height:46px!important;font-size:24px!important;transition:transform .22s,opacity .22s}html.scrolldown .fab:not(.open){transform:translateY(140px);opacity:0;pointer-events:none}}
 
+/* v1.5.1: haftende Leisten (Suche/Filter) deckten mit einem nach oben gezogenen Schatten in Höhe der Statusleiste den Seitenkopf zu –
+   in der iPhone-App waren Titel und Kennzahlen dadurch abgeschnitten. Jetzt deckt ein fester Streifen nur die Statusleiste selbst ab. */
+.mtopbar,.msticky{box-shadow:0 -2px 0 var(--bg)!important}
+body::before{content:"";position:fixed;left:0;right:0;top:0;height:env(safe-area-inset-top);background:var(--bg);z-index:4;pointer-events:none}
+.msticky.mguard::before{height:12px}
+@media print{body::before{display:none}}
+
 `;
 
 // v1.5.0: von den ausgelagerten Bereichen (src/parts) gebraucht

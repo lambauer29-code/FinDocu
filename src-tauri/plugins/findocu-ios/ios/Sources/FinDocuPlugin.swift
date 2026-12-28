@@ -51,6 +51,14 @@ class FinDocuPlugin: Plugin, QLPreviewControllerDataSource, VNDocumentCameraView
   // Tauris App-Delegate kennt performActionFor nicht – die Methode wird zur Laufzeit ergänzt.
   override func load(webview: WKWebView) {
     activePlugin = self
+    // v1.5.1: Die Web-Ansicht rechnete den Bereich der Statusleiste als Einzug mit. Auf kurzen Seiten (nichts zu scrollen)
+    // standen dadurch die untere Leiste, ＋ und „Zurück“ um die Höhe der Statusleiste zu hoch. Die Ränder (Notch, Home-Balken)
+    // berücksichtigt die App selbst (viewport-fit=cover + safe-area), also keinen zusätzlichen Einzug vom System.
+    DispatchQueue.main.async {
+      webview.scrollView.contentInsetAdjustmentBehavior = .never
+      webview.scrollView.contentInset = .zero
+      webview.scrollView.scrollIndicatorInsets = .zero
+    }
     guard let delegate = UIApplication.shared.delegate else { return }
     let cls: AnyClass = type(of: delegate)
     let sel = #selector(UIApplicationDelegate.application(_:performActionFor:completionHandler:))
