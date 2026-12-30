@@ -710,6 +710,7 @@ const db = {
   putDoc: wr((d) => idb("docs", "readwrite", (s) => s.put(d)), "docs"),
   delDoc: wr((id) => idb("docs", "readwrite", (s) => s.delete(id)), "docs"),
   getFileLocal: (id) => idb("files", "readonly", (s) => s.get(id)),
+  putFileLocal: (id, blob) => idb("files", "readwrite", (s) => s.put(blob, id)),   // nur am Gerät ablegen (Umstellung NAS → Nur App)
   delFileLocal: (id) => idb("files", "readwrite", (s) => s.delete(id)),
   allFileIds: () => idb("files", "readonly", (s) => s.getAllKeys()),
   // v1.4.0 (NAS = reiner Client): lokal liegt eine Datei nur, bis sie hochgeladen ist (Postausgang).
@@ -2536,7 +2537,7 @@ function AppMain() {
   const syncPending = useSyncAgent();
   useEdgeBack(backBtn, touchNav && backStack.length > 0);
   const appUpd = useAppUpdate();
-  useEffect(() => { if (localStorage.getItem("syncNext")) setTab("backup"); }, []);
+  useEffect(() => { const bk = ls.get("openSettingsSec", null) === "backup"; if (bk) ls.set("openSettingsSec", null); if (bk || localStorage.getItem("syncNext")) setTab("backup"); }, []);
   useEffect(() => ls.set("docArea", docAreaSel), [docAreaSel]);
   useEffect(() => { db.allTx().then(setTxs); }, []);
 
@@ -2544,6 +2545,7 @@ function AppMain() {
   // Meldungen aus Hilfsdateien (z. B. platform.js) – vorher Systemmeldung (alert)
   useEffect(() => { const h = (e) => notify(String(e.detail || "")); addEventListener("findocu-msg", h); return () => removeEventListener("findocu-msg", h); }, []);
   const nas = useNasAgent(notify);
+  const dupInv = useMemo(() => dupInvoices(ls.get("invoices", [])).length, [tab]);
   const active = useMemo(() => docs.filter((d) => !d.deletedAt), [docs]);
   const recurring = useMemo(() => detectRecurring(txs), [txs]);
   const confirmedSubs = useMemo(() => recurring.filter((r) => subs.confirmed.includes(r.key) &&
@@ -3387,8 +3389,10 @@ function AppMain() {
       {appUpd.update && !appUpd.dismissed && <div className="syncbanner updbanner">
         {appUpd.pct != null ? <>⬇︎ Update wird installiert … {appUpd.pct}%</> : <>🎉 FinDocu {appUpd.update.version} ist da · <button className="link" onClick={appUpd.install}><b>Jetzt aktualisieren</b></button> <button className="link" aria-label="Später" onClick={appUpd.later}>✕</button></>}
       </div>}
+      <ModeStart go={() => { setTab("backup"); }} />
+      {dupInv > 0 && tab !== "invoices" && <button className="syncbanner warn" onClick={() => setTab("invoices")}>⚠️ {dupInv === 1 ? "Eine Rechnungsnummer ist" : `${dupInv} Rechnungsnummern sind`} doppelt vergeben · <b>Ansehen</b></button>}
       {syncPending > 0 && <button className="syncbanner" onClick={() => location.reload()}>☁️ Neue Daten von einem anderen Gerät · <b>Aktualisieren</b></button>}
-      {nas.on && nas.ro && <button className="syncbanner nasro" onClick={() => { if (nas.needsLogin) { ls.set("openSettingsSec", "backup"); setTab("settings"); } else NAS.nasCheck().then((ok) => ok ? location.reload() : notify("NAS weiterhin nicht erreichbar – ist Tailscale eingeschaltet?")); }}>🔒 {nas.needsLogin ? "Vom NAS abgemeldet" : "NAS nicht erreichbar"} – nur lesen · <b>{nas.needsLogin ? "Anmelden" : "Erneut versuchen"}</b></button>}
+      {nas.on && nas.ro && <button className="syncbanner nasro" onClick={() => { if (nas.needsLogin) { setTab("backup"); } else NAS.nasCheck().then((ok) => ok ? location.reload() : notify("NAS weiterhin nicht erreichbar – ist Tailscale eingeschaltet?")); }}>🔒 {nas.needsLogin ? "Vom NAS abgemeldet" : "NAS nicht erreichbar"} – nur lesen · <b>{nas.needsLogin ? "Anmelden" : "Erneut versuchen"}</b></button>}
       {nas.on && !nas.ro && nas.pending > 0 && !nas.massDelete && <button className="syncbanner" onClick={() => location.reload()}>🗄️ Neue Daten auf der NAS · <b>Aktualisieren</b></button>}
       {nas.on && nas.massDelete && <button className="syncbanner warn" onClick={async () => {
         const n = nas.massDelete.n, live = nas.massDelete.live;
@@ -7166,6 +7170,33 @@ function useSyncAgent() {
   return pending;
 }
 /* ---------- v1.2.0: eigener Server auf der NAS – Hintergrund ---------- */
+/* ---------- v1.6.0: Betriebsart ----------
+   „Nur App“ (alles auf dem Gerät, Abgleich über Cloud-Sync) oder „Mit NAS“ (Client für den eigenen Server).
+   Maßgeblich ist, ob die NAS verbunden ist; dev:mode merkt nur die Wahl des Nutzers auf diesem Gerät. */
+const appMode = () => (NAS.nasOn() ? "nas" : "app");
+const MODES = [["app", "📱", "Nur App", "Alles liegt auf diesem Gerät und ist ohne Verbindung voll nutzbar. Mehrere Geräte gleichst du verschlüsselt über einen Cloud-Speicher ab."],
+  ["nas", "🗄️", "Mit meiner NAS", "Dokumente liegen auf deiner NAS, die sie auch sichert. Alle Geräte arbeiten mit demselben Stand. Ohne Verbindung kannst du nur lesen."]];
+function ModeStart({ go }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => { let dead = false; (async () => {
+    if (ls.get("dev:mode", "") || NAS.nasOn()) return;
+    const used = ls.get("syncCfg", {})?.provider || ls.get("company", {})?.name || ["invoices", "customers", "accounts", "contractList", "kassaEntries"].some((k) => (ls.get(k, []) || []).length) || (await db.allDocs()).length || (await db.allTx()).length;
+    if (used) { ls.set("dev:mode", "app"); return; }   // bestehende Nutzer werden nicht gefragt
+    if (!dead) setShow(true);
+  })().catch(() => {}); return () => { dead = true; }; }, []);
+  if (!show) return null;
+  const pick = (m, settings) => { ls.set("dev:mode", m); setShow(false); if (settings) go(); };
+  return <div className="modestart" role="dialog" aria-modal="true" aria-label="Betriebsart wählen"><div className="modebox">
+    <img src="/icon.svg" alt="" className="lockicon" /><h1>Willkommen bei FinDocu</h1>
+    <p className="muted">Wo sollen deine Daten liegen? Du kannst das später unter „Backup“ ändern.</p>
+    {MODES.map(([k, ico, l, sub]) => <button key={k} type="button" className="modecard" onClick={() => pick(k, k === "nas")}><span className="modeico" aria-hidden="true">{ico}</span><span><b>{l}</b><small className="muted block">{sub}</small></span></button>)}
+    <button type="button" className="link" onClick={() => pick("app", true)}>Ich habe schon Daten (Cloud-Sync oder Backup-Datei)</button>
+  </div></div>;
+}
+/* v1.6.0: doppelte Rechnungsnummern – möglich, wenn zwei Geräte ohne NAS vor dem Abgleich je eine Rechnung ausstellen */
+const dupInvoices = (list) => { const by = {}, ok = new Set(ls.get("invDupOk", []));
+  for (const x of list || []) if (x.number && x.status !== "entwurf") (by[x.number] ||= []).push(x);
+  return Object.entries(by).filter(([n, l]) => l.length > 1 && !ok.has(n + ":" + l.length)); };
 function useNasAgent(notify) {
   const [st, setSt] = useState(() => ({ on: NAS.nasOn(), ro: NAS.nasReadOnly(), pending: NAS.nasCfg().pending || 0, err: NAS.nasCfg().lastError || "", needsLogin: !!NAS.nasCfg().needsLogin, massDelete: NAS.nasCfg().massDelete || null }));
   useEffect(() => {
@@ -12302,7 +12333,17 @@ body::before{content:"";position:fixed;left:0;right:0;top:0;height:env(safe-area
 .msticky.mguard::before{height:12px}
 @media print{body::before{display:none}}
 
+/* ===== v1.6.0 Betriebsart ===== */
+.modestart{position:fixed;inset:0;z-index:9000;background:var(--bg);overflow:auto;display:flex;padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
+.modebox{margin:auto;width:100%;max-width:460px;display:flex;flex-direction:column;gap:14px;text-align:center;align-items:stretch}
+.modebox .lockicon{width:72px;height:72px;border-radius:20px;align-self:center}.modebox h1{margin:0;font-size:28px}.modebox>p{margin:0 0 6px}
+.modecard{display:flex;gap:14px;align-items:flex-start;text-align:left;font:inherit;color:var(--txt);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;cursor:pointer;width:100%}
+.modecard:hover,.modecard.on{border-color:var(--acc)}.modecard b{font-size:16px}.modecard small{margin-top:4px;line-height:1.4}.modeico{font-size:26px;line-height:1.2}
+.modegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:10px 0}.modecard:disabled{cursor:default;opacity:1}
+.modenow{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc);vertical-align:2px}
+.dupbox{border:1px solid color-mix(in srgb,var(--neg,#ef4444) 45%,var(--line));border-radius:14px;padding:12px 14px;margin:0 0 12px;background:var(--card)}.dupbox ul{margin:8px 0;padding:0;list-style:none;display:grid;gap:6px}.dupbox li{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+
 `;
 
 // v1.5.0: von den ausgelagerten Bereichen (src/parts) gebraucht
-export { AB_MAX, APP_FONTS, ASSET_CATS, AccIcon, AccVisWin, AccountPicker, AccountSheet, AccountTree, AddressText, AmtInput, AreaSelect, AreaSettings, ArticleSettings, BACKUP_SKIP, Bar, CO_DEFAULT, CT_COLS, CUST_COLS, CalSyncSheet, CatGlyph, CatIcon, CatPicker, ChipBar, CmpSetting, CodeScanWin, ColRow, ColTable, ColorDot, CompanyFields, ContactTypeSettings, CountryBar, CurSelect, DAY_FROM, DAY_TO, DESIGN_PRESETS, DEV_SIZE_KEYS, DK_DEF, DL_DEF, DL_KINDS, DUP_DEF, DashGrid, DlSettingsWin, DocNavSettings, DocPreview, DockSetting, Donut, DropField, DunningSettings, E1A_KZ, E1A_OK, E1A_SKIP, E1KV_CLS, E1KV_KZ, ExportMenu, FB_EMPTY, FB_EXP, FK_COLS, FS_CATS, FbIco, FbIconSettings, FirmaPill, FitScroll, FolderWatchSettings, FxRow, IMPORT_ACCEPT, INTERVAL_FACTOR, INTERVAL_SHORT, INV_HEAD, IS_TABLET, Ico, IcoCalSync, IcoClip, IcoEdit, IcoEye, IcoEyeOff, IcoPdf, IcoPrint, IcoShare, IcoTrash, IcoXls, IconSettings, IconSlotEditor, ImportBar, ImportSheet, InfoSection, InvoiceDesignSettings, InvoiceSettings, IpadPortraitSetting, JDetailSetting, JStripSetting, KB_KZ, KIND_DEFS, KU_LIMIT, KU_NOTE, KitBar, KitBulk, KitPickBox, KitTags, LOGOS, Label, LineChart, ListBar, ListInput, MActs, MAvatar, MBar, MEmpty, MHead, MHero, MIco, MItem, MONTHS_DE, MON_VIEWS, MScroll, MStats, MenuCancel, MiniBars, MobNavEditor, MonthCalendar, MoreMenu, NO_NAS_MSG, NavBadgeSetting, NavSettings, NewCategoryWin, NewMarkSetting, OP_HEAD, PALETTE, PSelect, PickMenu, PwInput, RL_DEF, RL_TRADE, RL_TRADE_TXT, RO, RT_DEF, RT_YEARS, RangeCalendar, RlKuBar, RlPanel, RlShowToggles, SCOPES, SORT_NEW, STATE_UI, STB_KINDS, STB_REPORTS, STB_REP_DEF, STB_REP_PRE, STMT_COL_DEF, ScopePick, ScopeSelect, SearchBox, SetCtx, SetSec, SettingsTransfer, SidePreview, SortCtl, StbRSec, StmtBelegWin, StmtColorSetting, StmtImportWin, StmtWin, StmtZoomSetting, SubSelect, Swatches, SwipeRow, TRASH_DAYS, TX_CATS, TX_SCOPES, TabbarSetting, Thumb, TypeGlyph, UI_STYLES, UnitSelect, UnitsEditor, ViewSettings, WIN_ANSI_EXTRA, Win, WinHero, WipeAll, XBtn, abList, abRun, accStyle, accountBalance, activeContracts, addDays, addMon, addMonths, addedOf, afterOpening, aiKzOf, aiNum, amtStr, applyFontSizes, applyUiScale, artCfg, assetDlDocs, astEmo, astEndAll, astEur, astExtra, astOut, astWarr, balEstimated, base64ToBlob, belegCands, belegUi, bizAmt, bizPctOf, blobToBase64, blobToImages, buildInvoicePdf, canEur, cancelLetter, catLabel, catMeta, classifyItems, copy, createAutoBackup, csvSheets, ctDates, ctEur, ctryName, custLogo, custOf, daysUntil, devLabel, dkCfg, dkDir, dlCfgGet, dlKindOf, docCur, docFileName, docFx, docScope, download, downloadFiles, downloadIcs, dunning, dupByHash, dupCfgGet, dupCtx, e1kvData, e1kvGuess, earData, earPdf, earSheets, epcPayload, exp2pick, fbPdf, fbSheets, fbSlot, fileSafe, fileUi, findContentDup, findStmtDup, flagOf, fmtDate, fmtFx, fmtInv, fmtMoney, fmtStamp, iconFromFile, icsEvent, initials, invCur, invDue, invDueEff, invEur, invFileName, invRow, invState, invTotal, isDocFile, isElec, isStmt, isoToday, kbBalAt, kbNo, kbR2, kbRun, kbSigned, kbSort, kindCol, kindIcon, kitTagPrompt, kzGuess, lastReminder, loadFonts, loadPdfjs, lockActive, lockCheck, lockHash, lookupProduct, ls, lsSetEv, mGroup, makeThumb, markAllSeen, markSeen, money, monthLabel, monthlyCost, monthsRange, moveBetween, norm, numLoose, opRow, openItemsPdf, openList, openOriginal, openPdf, parseAmt, parseVcf, payAmt, payEur, pct, pdfSafe, permWhere, prepareFile, printBlobs, printDoc, pushCalendar, r2, r2e, relDay, remindName, resizeImg, rlCfgGet, rlCompute, rlGo, rlMarg, rlSalaryData, rlTax, rtCfgGet, rtDocEnd, runUpdateCheck, safeName, saveErrText, scanUi, scopeBits, scopeMatch, scopeOpts, serverNo, serverRecNo, setLogo, sha256Hex, shareDocs, sharePdf, shrinkLogo, sortList, srvWo, stbAiCache, stbAiCall, stbAiHash, stbAiPayload, stbData, stbOpt, stbReport, stbYearData, steuerberaterZip, stmtLegendTxt, stmtMarkedPdf, stmtRows, subInactive, sumBy, tintOf, toEur, toNum, todayISO, totEur, txBelegName, txBelegPdf, txScopeInfo, uiAlert, uiAsk, uiPrompt, uid, unitOf, updSchedule, updState, useAppUpdate, useCmp, useCols, useContactTypes, useCountry, useDnd, useDocked, useEdgeBack, useFitHeight, useFlag, useIconStore, useKassa, useListKit, useLsState, useMedia, useMobileBeta, useNewMarks, useProgressiveAuto, useRl, useScopeOpts, useSortState };
+export { AB_MAX, APP_FONTS, ASSET_CATS, AccIcon, AccVisWin, AccountPicker, AccountSheet, AccountTree, AddressText, AmtInput, AreaSelect, AreaSettings, ArticleSettings, BACKUP_SKIP, Bar, CO_DEFAULT, CT_COLS, CUST_COLS, CalSyncSheet, CatGlyph, CatIcon, CatPicker, ChipBar, CmpSetting, CodeScanWin, ColRow, ColTable, ColorDot, CompanyFields, ContactTypeSettings, CountryBar, CurSelect, DAY_FROM, DAY_TO, DESIGN_PRESETS, DEV_SIZE_KEYS, DK_DEF, DL_DEF, DL_KINDS, DUP_DEF, DashGrid, DlSettingsWin, DocNavSettings, DocPreview, DockSetting, Donut, DropField, DunningSettings, E1A_KZ, E1A_OK, E1A_SKIP, E1KV_CLS, E1KV_KZ, ExportMenu, FB_EMPTY, FB_EXP, FK_COLS, FS_CATS, FbIco, FbIconSettings, FirmaPill, FitScroll, FolderWatchSettings, FxRow, IMPORT_ACCEPT, INTERVAL_FACTOR, INTERVAL_SHORT, INV_HEAD, IS_TABLET, Ico, IcoCalSync, IcoClip, IcoEdit, IcoEye, IcoEyeOff, IcoPdf, IcoPrint, IcoShare, IcoTrash, IcoXls, IconSettings, IconSlotEditor, ImportBar, ImportSheet, InfoSection, InvoiceDesignSettings, InvoiceSettings, IpadPortraitSetting, JDetailSetting, JStripSetting, KB_KZ, KIND_DEFS, KU_LIMIT, KU_NOTE, KitBar, KitBulk, KitPickBox, KitTags, LOGOS, Label, LineChart, ListBar, ListInput, MActs, MAvatar, MBar, MEmpty, MHead, MHero, MIco, MItem, MODES, MONTHS_DE, MON_VIEWS, MScroll, MStats, MenuCancel, MiniBars, MobNavEditor, MonthCalendar, MoreMenu, NO_NAS_MSG, NavBadgeSetting, NavSettings, NewCategoryWin, NewMarkSetting, OP_HEAD, PALETTE, PSelect, PickMenu, PwInput, RL_DEF, RL_TRADE, RL_TRADE_TXT, RO, RT_DEF, RT_YEARS, RangeCalendar, RlKuBar, RlPanel, RlShowToggles, SCOPES, SORT_NEW, STATE_UI, STB_KINDS, STB_REPORTS, STB_REP_DEF, STB_REP_PRE, STMT_COL_DEF, ScopePick, ScopeSelect, SearchBox, SetCtx, SetSec, SettingsTransfer, SidePreview, SortCtl, StbRSec, StmtBelegWin, StmtColorSetting, StmtImportWin, StmtWin, StmtZoomSetting, SubSelect, Swatches, SwipeRow, TRASH_DAYS, TX_CATS, TX_SCOPES, TabbarSetting, Thumb, TypeGlyph, UI_STYLES, UnitSelect, UnitsEditor, ViewSettings, WIN_ANSI_EXTRA, Win, WinHero, WipeAll, XBtn, abList, abRun, accStyle, accountBalance, activeContracts, addDays, addMon, addMonths, addedOf, afterOpening, aiKzOf, aiNum, amtStr, appMode, applyFontSizes, applyUiScale, artCfg, assetDlDocs, astEmo, astEndAll, astEur, astExtra, astOut, astWarr, balEstimated, base64ToBlob, belegCands, belegUi, bizAmt, bizPctOf, blobToBase64, blobToImages, buildInvoicePdf, canEur, cancelLetter, catLabel, catMeta, classifyItems, copy, createAutoBackup, csvSheets, ctDates, ctEur, ctryName, custLogo, custOf, daysUntil, devLabel, dkCfg, dkDir, dlCfgGet, dlKindOf, docCur, docFileName, docFx, docScope, download, downloadFiles, downloadIcs, dunning, dupByHash, dupCfgGet, dupCtx, dupInvoices, e1kvData, e1kvGuess, earData, earPdf, earSheets, epcPayload, exp2pick, fbPdf, fbSheets, fbSlot, fileSafe, fileUi, findContentDup, findStmtDup, flagOf, fmtDate, fmtFx, fmtInv, fmtMoney, fmtStamp, iconFromFile, icsEvent, initials, invCur, invDue, invDueEff, invEur, invFileName, invRow, invState, invTotal, isDocFile, isElec, isStmt, isoToday, kbBalAt, kbNo, kbR2, kbRun, kbSigned, kbSort, kindCol, kindIcon, kitTagPrompt, kzGuess, lastReminder, loadFonts, loadPdfjs, lockActive, lockCheck, lockHash, lookupProduct, ls, lsSetEv, mGroup, makeThumb, markAllSeen, markSeen, money, monthLabel, monthlyCost, monthsRange, moveBetween, norm, numLoose, opRow, openItemsPdf, openList, openOriginal, openPdf, parseAmt, parseVcf, payAmt, payEur, pct, pdfSafe, permWhere, prepareFile, printBlobs, printDoc, pushCalendar, r2, r2e, relDay, remindName, resizeImg, rlCfgGet, rlCompute, rlGo, rlMarg, rlSalaryData, rlTax, rtCfgGet, rtDocEnd, runUpdateCheck, safeName, saveErrText, scanUi, scopeBits, scopeMatch, scopeOpts, serverNo, serverRecNo, setLogo, sha256Hex, shareDocs, sharePdf, shrinkLogo, sortList, srvWo, stbAiCache, stbAiCall, stbAiHash, stbAiPayload, stbData, stbOpt, stbReport, stbYearData, steuerberaterZip, stmtLegendTxt, stmtMarkedPdf, stmtRows, subInactive, sumBy, tintOf, toEur, toNum, todayISO, totEur, txBelegName, txBelegPdf, txScopeInfo, uiAlert, uiAsk, uiPrompt, uid, unitOf, updSchedule, updState, useAppUpdate, useCmp, useCols, useContactTypes, useCountry, useDnd, useDocked, useEdgeBack, useFitHeight, useFlag, useIconStore, useKassa, useListKit, useLsState, useMedia, useMobileBeta, useNewMarks, useProgressiveAuto, useRl, useScopeOpts, useSortState };

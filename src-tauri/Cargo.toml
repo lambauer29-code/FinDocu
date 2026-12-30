@@ -1,6 +1,6 @@
 [package]
 name = "findocu"
-version = "1.5.1"
+version = "1.6.0"
 description = "FinDocu – Finanzen & Dokumente"
 authors = ["Roli"]
 license = ""

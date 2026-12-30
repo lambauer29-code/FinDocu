@@ -226,7 +226,7 @@ export const nasPush = once(async (db, { onStep = () => {}, all = false, confirm
     memFile(id, blob); await db.delFileLocal(id).catch(() => {});   // reiner Client: lokal nur bis zum Hochladen
   }
   // Aufräumen: Dateien, die schon auf der NAS sind, aber noch lokal liegen (z. B. nach dem Umstieg)
-  if (!all && !skip.docs) for (const id of await db.allFileIds().catch(() => [])) if (base.files[id] > 0 && !changedDocs.has(id) && L.docs?.[id]) await db.delFileLocal(id).catch(() => {});
+  if (!all && !skip.docs && !nasCfg().leaving) for (const id of await db.allFileIds().catch(() => [])) if (base.files[id] > 0 && !changedDocs.has(id) && L.docs?.[id]) await db.delFileLocal(id).catch(() => {});
   // 3) Datensätze in Paketen
   let seq = foreign ? c.seq : remote.seq || c.seq;
   for (let k = 0; k < changes.length; k += 500) {
@@ -265,6 +265,55 @@ export async function nasFirstSync(db, how, onStep = () => {}) {
   const r = await nasPull(db, { onStep, replace: true });
   return r;
 }
+
+/* v1.6.0: Von „Mit NAS“ auf „Nur App“ wechseln. Vorher lagen die Dateien (PDFs, Fotos) nur auf der NAS – sie werden jetzt alle auf dieses Gerät
+   geholt und einzeln nachgezählt. Abgemeldet wird erst, wenn alles vollständig da ist; bei Fehler oder Abbruch bleibt das Gerät mit der NAS verbunden.
+   „leaving“ in nasCfg merkt eine unterbrochene Umstellung (bereits geholte Dateien bleiben dann liegen und werden nicht noch einmal geladen). */
+export async function nasLeave(db, { onStep = () => {}, cancelled = () => false } = {}) {
+  if (!nasOn()) return { files: 0, missing: [] };
+  const stop = () => { if (cancelled()) throw Object.assign(new Error("Abgebrochen – das Gerät bleibt mit der NAS verbunden."), { cancelled: true }); };
+  if (!(await nasCheck()) || nasReadOnly()) throw new Error("Die NAS ist gerade nicht erreichbar. Der Wechsel braucht die Verbindung, weil die Dateien von dort geholt werden.");
+  setNasCfg({ leaving: new Date().toISOString() });
+  try {
+    onStep("Sende letzte Änderungen an die NAS …");
+    const p = await nasPush(db, {});
+    if (p.massDelete) throw new Error("Auf diesem Gerät fehlen viele Einträge. Bitte zuerst die Meldung dazu beantworten und danach noch einmal umstellen.");
+    nasPause(true);   // ab hier schickt der Hintergrund-Abgleich nichts mehr
+    let docs, want;
+    const fetchAll = async () => {
+      stop(); await nasPull(db, { onStep });
+      const list = (await call("GET", "/files", { timeout: 60000 })).files;
+      docs = await db.allDocs(); const ids = new Set(docs.map((d) => d.id));
+      want = list.filter((f) => ids.has(f.id) && f.size > 0);
+      const todo = []; let bytes = 0;
+      for (const f of want) { const b = await db.getFileLocal(f.id); if (!b || b.size !== f.size) { todo.push(f); bytes += f.size; } }
+      if (bytes) { const e = await navigator.storage?.estimate?.().catch(() => null);
+        if (e?.quota && e.quota - (e.usage || 0) < bytes * 1.1) throw new Error(`Zu wenig Speicher auf diesem Gerät: Die Dateien brauchen ${mb(bytes)}, frei sind für die App noch etwa ${mb(Math.max(0, e.quota - (e.usage || 0)))}.`); }
+      let n = 0, got = 0;
+      for (const f of todo) {
+        stop(); onStep(`Hole Dateien auf dieses Gerät (${++n}/${todo.length} · ${mb(got)} von ${mb(bytes)}) …`);
+        let b = null, err = null;
+        for (let k = 0; k < 3 && !b; k++) { try { b = await nasGetFile(f.id); if (b && b.size !== f.size) b = null; err = null; } catch (e) { err = e; } if (!b && k < 2) await new Promise((r) => setTimeout(r, 800)); }
+        if (!b) throw new Error(`Die Datei zu „${docs.find((d) => d.id === f.id)?.title || f.id}“ konnte nicht vollständig geholt werden${err ? ": " + err.message : ""}.`);
+        await db.putFileLocal(f.id, b); got += f.size;
+      }
+      return todo.length;
+    };
+    try { await navigator.storage?.persist?.(); } catch {}
+    await fetchAll();
+    if (await fetchAll()) await fetchAll();   // was andere Geräte in der Zwischenzeit abgelegt haben
+    onStep("Prüfe, ob alles da ist …");
+    for (const f of want) { const b = await db.getFileLocal(f.id); if (!b || b.size !== f.size) throw new Error("Bei der Kontrolle fehlte eine Datei auf diesem Gerät. Bitte noch einmal versuchen."); }
+    const have = new Set(want.map((f) => f.id)), missing = [];
+    for (const d of docs) if (d.size > 0 && !have.has(d.id) && !(await db.getFileLocal(d.id))) missing.push(d.title || d.fileName || d.id);
+    stop(); onStep("Melde dieses Gerät von der NAS ab …");
+    await nasDisconnect();
+    return { files: want.length, missing };
+  } finally { nasPause(false); }
+}
+/** unterbrochene Umstellung verwerfen – die schon geholten Kopien räumt der nächste Abgleich wieder weg */
+export const nasLeaveAbort = () => setNasCfg({ leaving: null });
+const mb = (n) => (n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace(".", ",") + " MB" : (n / 1073741824).toFixed(1).replace(".", ",") + " GB");
 
 /* Vor dem App-Start: Änderungen holen (mit Zeitlimit – sonst startet die App im Nur-lesen-Zustand) */
 export async function nasStartup(db, onStep) {

@@ -1,10 +1,12 @@
 // v1.5.0: aus App.jsx ausgelagert – wird erst geladen, wenn dieser Bereich geöffnet wird (schnellerer Start).
 // Erzeugt mit dem Aufteil-Werkzeug; der Inhalt ist unverändert aus App.jsx übernommen.
 import { createPortal } from "react-dom";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import * as NAS from "../nas.js";
+import { syncCfg } from "../sync.js";
 import { saveBlob, downloadCsv, downloadXlsx, zipBlob } from "../exports.js";
 import { Glyph } from "../icons.jsx";
-import { AddressText, CO_DEFAULT, CodeScanWin, ColRow, ColTable, CompanyFields, CurSelect, ExportMenu, FirmaPill, FitScroll, FxRow, INV_HEAD, IcoEye, IcoPrint, IcoShare, KU_LIMIT, KU_NOTE, KitBar, KitBulk, KitPickBox, KitTags, ListBar, MAvatar, MEmpty, MHead, MHero, MIco, MItem, MScroll, MStats, MenuCancel, NO_NAS_MSG, OP_HEAD, PSelect, PickMenu, SORT_NEW, STATE_UI, SearchBox, SortCtl, UnitSelect, UnitsEditor, Win, WinHero, XBtn, addDays, addMonths, artCfg, buildInvoicePdf, custLogo, custOf, daysUntil, download, dunning, exp2pick, fmtDate, fmtInv, fmtMoney, invCur, invDue, invDueEff, invEur, invFileName, invRow, invState, invTotal, isoToday, kindIcon, kitTagPrompt, lastReminder, lookupProduct, ls, mGroup, money, monthLabel, norm, opRow, openItemsPdf, openList, openPdf, parseAmt, printBlobs, r2e, remindName, serverNo, sharePdf, tintOf, toNum, todayISO, uiAlert, uiAsk, uiPrompt, uid, useCols, useListKit, useLsState, useMobileBeta, useProgressiveAuto, useSortState } from "../App.jsx";
+import { dupInvoices, lsSetEv, AddressText, CO_DEFAULT, CodeScanWin, ColRow, ColTable, CompanyFields, CurSelect, ExportMenu, FirmaPill, FitScroll, FxRow, INV_HEAD, IcoEye, IcoPrint, IcoShare, KU_LIMIT, KU_NOTE, KitBar, KitBulk, KitPickBox, KitTags, ListBar, MAvatar, MEmpty, MHead, MHero, MIco, MItem, MScroll, MStats, MenuCancel, NO_NAS_MSG, OP_HEAD, PSelect, PickMenu, SORT_NEW, STATE_UI, SearchBox, SortCtl, UnitSelect, UnitsEditor, Win, WinHero, XBtn, addDays, addMonths, artCfg, buildInvoicePdf, custLogo, custOf, daysUntil, download, dunning, exp2pick, fmtDate, fmtInv, fmtMoney, invCur, invDue, invDueEff, invEur, invFileName, invRow, invState, invTotal, isoToday, kindIcon, kitTagPrompt, lastReminder, lookupProduct, ls, mGroup, money, monthLabel, norm, opRow, openItemsPdf, openList, openPdf, parseAmt, printBlobs, r2e, remindName, serverNo, sharePdf, tintOf, toNum, todayISO, uiAlert, uiAsk, uiPrompt, uid, useCols, useListKit, useLsState, useMobileBeta, useProgressiveAuto, useSortState } from "../App.jsx";
 
 const INTERVALS = { monatlich: 1, vierteljährlich: 3, halbjährlich: 6, jährlich: 12 };
 function nextInvNumber(list, kind, co, date) {
@@ -445,6 +447,7 @@ function InvoicesPage({ me, txs = [], notify, onArchive, setTab, req = 0, book }
       notify?.(`Wiederkehrend: nächster Entwurf am ${fmtDate(t.next)}`);
     }
   };
+  const [dupTick, setDupTick] = useState(0), dups = useMemo(() => dupInvoices(list), [list, dupTick]);
   const finalize = async (inv) => {
     const accId = inv.prePaid ? (inv.prePaidAccount ?? (ls.get("payAccount", "") || book?.accounts.find((x) => x.kind === "bank")?.id || "")) : "";
     const number = await finalizeList(inv); if (!number) return;
@@ -465,6 +468,8 @@ function InvoicesPage({ me, txs = [], notify, onArchive, setTab, req = 0, book }
     }
   };
   const finalizeList = async (inv) => {
+    // v1.6.0: ohne NAS kann ein anderes Gerät dieselbe Nummer schon vergeben haben – liegt dort Neues bereit, zuerst holen
+    if (!NAS.nasOn() && (syncCfg().pending || 0) > 0 && (await uiAsk("Auf einem anderen Gerät wurde etwas geändert. Vielleicht wurde dort schon eine Rechnung mit der nächsten Nummer ausgestellt.\n\nZuerst den neuen Stand laden? Diese Rechnung bleibt als Entwurf gespeichert.", { ok: "Zuerst laden", cancel: "Trotzdem ausstellen" }))) { setTimeout(() => location.reload(), 400); return null; }
     const known = [...list, ...ls.get("invoices", [])];
     const local = nextInvNumber(known, inv.kind, co, inv.date), pre = local.slice(0, local.lastIndexOf("-") + 1);
     let n; try { n = await serverNo("inv:" + pre, parseInt(local.slice(pre.length), 10) || 1); } catch { uiAlert(NO_NAS_MSG + "\nDie Rechnung bleibt als Entwurf gespeichert."); return null; }
@@ -548,6 +553,10 @@ function InvoicesPage({ me, txs = [], notify, onArchive, setTab, req = 0, book }
 
   return (
     <div className="invpage">
+      {dups.length > 0 && <div className="dupbox"><b>⚠️ Doppelte {dups.length === 1 ? "Rechnungsnummer" : "Rechnungsnummern"}</b>
+        <ul>{dups.map(([n, l]) => <li key={n}><button type="button" className="link" onClick={() => { setFilter("alle"); setYr(""); setTagF(""); setQ(n); }}>{n}</button><small className="muted">{l.map((x) => `${x.customer?.name || "Ohne Kunde"} (${fmtDate(x.date)})`).join(" · ")}</small>
+          <button type="button" className="btn small" onClick={async () => { if (await uiAsk(`Hinweis zu ${n} ausblenden? Die Nummern bleiben unverändert.`, { ok: "Ausblenden" })) lsSetEv("invDupOk", [...new Set([...ls.get("invDupOk", []), n + ":" + l.length])]); setDupTick((t) => t + 1); }}>Ausblenden</button></li>)}</ul>
+        <small className="muted block">Das passiert, wenn zwei Geräte vor dem Abgleich je eine Rechnung ausstellen. FinDocu ändert ausgestellte Nummern nicht selbst. Frag im Zweifel deinen Steuerberater, wie du das richtigstellst (üblich: eine der Rechnungen stornieren und mit neuer Nummer ausstellen).</small></div>}
       {mob ? (
       <div className="mpage">
         {!coOk && <div className="healthbox"><b>Zuerst Firmendaten eintragen</b><button className="btn primary" onClick={() => setCoOpen(true)}>Firmendaten</button></div>}

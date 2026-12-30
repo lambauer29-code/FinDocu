@@ -8,7 +8,7 @@ import { bioEnabled, bioKind, bioAvailable, bioSetup, bioDisable } from "../lock
 import { canUpdate, appVersion, hasDisk, native, isMacApp, isWinApp } from "../platform.js";
 import { parseFile } from "../importers.js";
 import { Glyph } from "../icons.jsx";
-import { AB_MAX, APP_FONTS, AddressText, AmtInput, AreaSettings, ArticleSettings, BACKUP_SKIP, CmpSetting, ColorDot, ContactTypeSettings, DAY_FROM, DAY_TO, DESIGN_PRESETS, DEV_SIZE_KEYS, DK_DEF, DUP_DEF, DocNavSettings, DockSetting, DunningSettings, FS_CATS, FbIconSettings, FolderWatchSettings, IMPORT_ACCEPT, IcoTrash, IconSettings, IconSlotEditor, ImportSheet, InfoSection, InvoiceDesignSettings, InvoiceSettings, IpadPortraitSetting, JDetailSetting, JStripSetting, MEmpty, MobNavEditor, NavBadgeSetting, NavSettings, NewMarkSetting, PSelect, PickMenu, PwInput, RO, RT_DEF, SetCtx, SetSec, SettingsTransfer, StmtColorSetting, StmtZoomSetting, Swatches, TRASH_DAYS, TabbarSetting, UI_STYLES, ViewSettings, Win, WipeAll, XBtn, abList, abRun, applyFontSizes, applyUiScale, base64ToBlob, blobToBase64, createAutoBackup, db, devLabel, dkCfg, dkDir, download, dupCfgGet, fbSlot, findContentDup, fmtDate, fmtMoney, fmtStamp, loadFonts, lockActive, lockCheck, lockHash, ls, lsSetEv, moveBetween, rtCfgGet, rtDocEnd, runUpdateCheck, sha256Hex, srvWo, todayISO, uiAlert, uiAsk, updSchedule, updState, useAppUpdate, useDnd, useEdgeBack, useIconStore, useLsState, useMedia } from "../App.jsx";
+import { AB_MAX, APP_FONTS, MODES, appMode, AddressText, AmtInput, AreaSettings, ArticleSettings, BACKUP_SKIP, CmpSetting, ColorDot, ContactTypeSettings, DAY_FROM, DAY_TO, DESIGN_PRESETS, DEV_SIZE_KEYS, DK_DEF, DUP_DEF, DocNavSettings, DockSetting, DunningSettings, FS_CATS, FbIconSettings, FolderWatchSettings, IMPORT_ACCEPT, IcoTrash, IconSettings, IconSlotEditor, ImportSheet, InfoSection, InvoiceDesignSettings, InvoiceSettings, IpadPortraitSetting, JDetailSetting, JStripSetting, MEmpty, MobNavEditor, NavBadgeSetting, NavSettings, NewMarkSetting, PSelect, PickMenu, PwInput, RO, RT_DEF, SetCtx, SetSec, SettingsTransfer, StmtColorSetting, StmtZoomSetting, Swatches, TRASH_DAYS, TabbarSetting, UI_STYLES, ViewSettings, Win, WipeAll, XBtn, abList, abRun, applyFontSizes, applyUiScale, base64ToBlob, blobToBase64, createAutoBackup, db, devLabel, dkCfg, dkDir, download, dupCfgGet, fbSlot, findContentDup, fmtDate, fmtMoney, fmtStamp, loadFonts, lockActive, lockCheck, lockHash, ls, lsSetEv, moveBetween, rtCfgGet, rtDocEnd, runUpdateCheck, sha256Hex, srvWo, todayISO, uiAlert, uiAsk, updSchedule, updState, useAppUpdate, useDnd, useEdgeBack, useIconStore, useLsState, useMedia } from "../App.jsx";
 
 const RT_MODES = [["warn", "Nur Warnung mit Bestätigung"], ["word", "Bestätigen durch Eingabe eines Worts"], ["pw", "Nur mit Passwort löschbar"], ["pwword", "Passwort und Eingabe"], ["block", "Gar nicht löschbar, solange die Frist läuft"]];
 function RtSettings({ docs = [], purgeMany, notify }) {
@@ -288,6 +288,46 @@ function ProvIcon({ id, size = 26 }) {
   return <img className="syncpico syncplogo" src={`/brand/${id}.${ext}`} width={size} height={size} alt="" aria-hidden="true" onError={() => setExt(ext === "svg" ? "png" : "")} />;
 }
 /* ---------- v1.2.0: Einstellungen „Eigener Server (NAS)“ ---------- */
+/* v1.6.0: Betriebsart – eine App, zwei Arten zu arbeiten */
+function ModeSettings({ notify, view, setView }) {
+  const [step, setStep] = useState(""), [err, setErr] = useState(""), stopRef = useRef(false), [leaving, setLeaving] = useState(() => NAS.nasOn() && NAS.nasCfg().leaving);
+  const cur = appMode();
+  const leave = async (ask = true) => {
+    if (!NAS.nasCfg().ready) { await NAS.nasDisconnect(); ls.set("dev:mode", "app"); setView("app"); return; }   // Verbindung war noch nicht fertig eingerichtet: hier liegt noch alles
+    if (ask && !(await uiAsk("Dieses Gerät auf „Nur App“ umstellen?\n\n• Alle Dokumente samt Dateien werden von der NAS auf dieses Gerät geholt und geprüft. Bitte so lange geöffnet lassen.\n• Danach arbeitet dieses Gerät ohne NAS. Was du hier änderst, kommt nicht mehr auf die NAS – und umgekehrt.\n• Die Daten auf der NAS bleiben dort liegen.\n• Backup und Abgleich mit anderen Geräten richtest du danach hier ein (Cloud-Sync).", { ok: "Umstellen" }))) return;
+    stopRef.current = false; setErr(""); setStep("Beginne …");
+    try {
+      const r = await NAS.nasLeave(db, { onStep: setStep, cancelled: () => stopRef.current });
+      ls.set("dev:mode", "app"); setStep("");
+      await uiAlert(`Fertig: Dieses Gerät arbeitet jetzt als reine App. ${r.files} ${r.files === 1 ? "Datei liegt" : "Dateien liegen"} auf dem Gerät.` + (r.missing.length ? `\n\nBei ${r.missing.length} ${r.missing.length === 1 ? "Dokument" : "Dokumenten"} gab es schon auf der NAS keine Datei: ${r.missing.slice(0, 5).join(", ")}${r.missing.length > 5 ? " …" : ""}` : "") + "\n\nRichte jetzt am besten den Cloud-Sync oder ein Backup ein.");
+      ls.set("openSettingsSec", "backup"); location.reload();
+    } catch (e) { setStep(""); setErr(e.message || String(e)); setLeaving(NAS.nasOn() && NAS.nasCfg().leaving); }
+  };
+  const pick = (k) => { if (step) return; setErr("");
+    if (k === "app" && NAS.nasOn()) return leave();
+    ls.set("dev:mode", k); setView(k); };
+  return (<section className="bkcard">
+    <h4>Betriebsart dieses Geräts</h4>
+    <div className="modegrid">{MODES.map(([k, ico, l, sub]) => <button key={k} type="button" className={"modecard" + (view === k ? " on" : "")} aria-pressed={view === k} onClick={() => k !== view && pick(k)}><span className="modeico" aria-hidden="true">{ico}</span><span><b>{l}</b>{cur === k && <span className="modenow">aktiv</span>}<small className="muted block">{sub}</small></span></button>)}</div>
+    {view === "nas" && cur === "app" && <p className="small">Noch nicht verbunden – bis dahin arbeitet die App wie bisher auf diesem Gerät. Trage unten die Adresse deiner NAS ein.</p>}
+    <p className="muted small">Geräte, die dieselben Daten nutzen, sollten in derselben Betriebsart laufen.</p>
+    {leaving && !step && <div><p className="small warnc">⚠️ Die Umstellung auf „Nur App“ ist nicht fertig geworden. Das Gerät ist weiter mit der NAS verbunden, es ist nichts verloren.</p>
+      <div className="actions"><button className="btn primary" onClick={() => leave(false)}>Umstellung fortsetzen</button><button className="btn" onClick={() => { NAS.nasLeaveAbort(); setLeaving(null); setErr(""); }}>Bei der NAS bleiben</button></div></div>}
+    {err && <p className="small neg">⚠️ {err}</p>}
+    {step && <div className="uidlg-bg"><div className="uidlg modal" role="dialog" aria-modal="true" aria-live="polite"><div className="uidlg-msg"><b>Umstellung auf „Nur App“</b>{"\n\n"}⏳ {step}{"\n\n"}Bitte die App geöffnet lassen.</div><div className="uidlg-btns"><button type="button" className="btn" onClick={() => { stopRef.current = true; setStep("Wird abgebrochen …"); }}>Abbrechen</button></div></div></div>}
+  </section>);
+}
+function BackupTop({ notify, children }) {
+  const [view, setView] = useState(() => (NAS.nasOn() ? "nas" : ls.get("dev:mode", "app") === "nas" ? "nas" : "app"));
+  const [oauthBack] = useState(() => !!localStorage.getItem("syncNext"));   // Rückkehr von der Cloud-Anmeldung → Bereich offen zeigen
+  const on = NAS.nasOn();
+  return (<>
+    <ModeSettings notify={notify} view={view} setView={setView} />
+    {view === "nas" && <NasSettings notify={notify} />}
+    {view === "app" && <SyncSettings notify={notify} />}
+    <BkFold fold={on} open={oauthBack}>{view === "nas" && <SyncSettings notify={notify} />}{children}</BkFold>
+  </>);
+}
 function NasSettings({ notify }) {
   const [cfg, setCfg] = useState(NAS.nasCfg());
   const [url, setUrl] = useState(cfg.url || ""), [pw, setPw] = useState(""), [pw2, setPw2] = useState(""), [name, setName] = useState(cfg.deviceName || defaultDeviceName());
@@ -321,7 +361,7 @@ function NasSettings({ notify }) {
     try { await NAS.nasFirstSync(db, how, setBusy); setBusy("Fertig – lade neu …"); setTimeout(() => location.reload(), 600); }
     catch (e) { setErr(e.message); setBusy(""); }
   };
-  const disconnect = async () => { if (!(await uiAsk("Von der NAS abmelden?\n\nAlle Daten bleiben auf der NAS. Auf diesem Gerät bleiben die Angaben als letzter Stand – die Dateien (PDFs, Fotos) aber nicht, die liegen nur auf der NAS.", { ok: "Abmelden" }))) return; await NAS.nasDisconnect(); setFirst(null); setDevs(null); setSrv(null); notify("Vom NAS abgemeldet"); };
+  const disconnect = async () => { if (!(await uiAsk("Von der NAS abmelden?\n\nAlle Daten bleiben auf der NAS. Auf diesem Gerät bleiben die Angaben als letzter Stand – die Dateien (PDFs, Fotos) aber nicht, die liegen nur auf der NAS.\n\nWillst du ohne NAS weiterarbeiten, wähle stattdessen oben „Nur App“ – dann werden die Dateien vorher auf dieses Gerät geholt.", { ok: "Abmelden" }))) return; await NAS.nasDisconnect(); setFirst(null); setDevs(null); setSrv(null); notify("Vom NAS abgemeldet"); };
   const removeDev = async (d) => { if (!(await uiAsk(`„${d.name}“ vom NAS abmelden?`))) return; try { await NAS.nasRemoveDevice(d.id); loadInfo(); } catch (e) { setErr(e.message); } };
   const exportNow = async () => { setBusy("Export läuft …"); try { const r = await NAS.nasRunExport(); notify("Export fertig: " + r.folder); loadInfo(); } catch (e) { setErr(e.message); } finally { setBusy(""); } };
   const ro = on && NAS.nasReadOnly();
@@ -598,8 +638,8 @@ function DiskBackupCard({ notify, onRestore, ver }) {
   </section>);
 }
 // v1.5.0: mit NAS sind die Sicherungen am Gerät Nebensache → eingeklappt (die Karten bleiben dieselben, es wird nichts entfernt)
-function BkFold({ fold, children }) {
-  return fold ? <details className="bkfold"><summary>Sicherung und Speicher an diesem Gerät <small className="muted">– mit NAS nicht nötig</small></summary>{children}</details> : children;
+function BkFold({ fold, open = false, children }) {
+  return fold ? <details className="bkfold" open={open}><summary>Zusätzlich: Cloud-Sync und Sicherung an diesem Gerät <small className="muted">– mit NAS nicht nötig</small></summary>{children}</details> : children;
 }
 function DiskUsageCard({ docs, txs, ver }) {
   const [info, setInfo] = useState(null), [err, setErr] = useState("");
@@ -876,9 +916,7 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
       <SetSec id="dups" title="Duplikaterkennung"><DupSettings docs={docs} saveDoc={saveDoc} notify={notify} /></SetSec>
       <SetSec id="retain" title="Aufbewahrungspflicht & Löschschutz"><RtSettings docs={docs} purgeMany={purgeMany} notify={notify} /></SetSec></>,
     "backup": <><SetSec id="backup" title="Datensicherung">
-        <NasSettings notify={notify} />
-        <SyncSettings notify={notify} />
-        <BkFold fold={NAS.nasOn()}>
+        <BackupTop notify={notify}>
         <section className="bkcard">
           <h4>Verschlüsseltes Backup</h4>
           {NAS.nasOn() && <p className="muted small bkline">Mit NAS sichert der Server (Karte oben). Dieses Backup brauchst du nur noch für einen Umzug oder als zusätzliche Kopie – am besten „ohne Dateien“.</p>}
@@ -919,7 +957,7 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
           {NAS.nasOn() ? <p className="muted small">Dokumente, Dateien und alle Daten liegen auf der NAS. In diesem Browser liegt nur eine Arbeitskopie der Daten (ohne die Dateien) – sie wird beim Start mit der NAS abgeglichen.</p>
             : <p className="muted small">Dokumente, Dateien und Umsätze sowie Einstellungen und Listen (Rechnungen, Kunden, Kassabuch …) liegen nur in diesem Browser auf diesem Gerät.</p>}
         </section>}
-        </BkFold>
+        </BackupTop>
         <SettingsTransfer notify={notify} />
         <WipeAll docs={docs.length} txs={txs.length} />
         {bkOpen && <Win id="bksave" onClose={() => setBkOpen(false)} small dirty={!!(bkPw || bkPw2)}>

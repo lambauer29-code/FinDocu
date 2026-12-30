@@ -2,6 +2,13 @@ const e=`# FinDocu – Finanzen und Dokumente (PWA)
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.6.0 – Zwei Betriebsarten: „Nur App“ oder „Mit meiner NAS“
+Eine App für beide Varianten, je Gerät wählbar.
+- **Beim ersten Start** fragt FinDocu, wo die Daten liegen sollen. Wer schon Daten hat, wird nicht gefragt und bleibt, wie er ist.
+- **Später änderbar** unter „Backup“ → „Betriebsart dieses Geräts“; die aktive Art ist markiert. Angezeigt wird nur, was dazu passt (NAS-Karte bzw. Cloud-Sync).
+- **Wechsel NAS → Nur App:** Alle Dateien werden geholt und einzeln auf Vollständigkeit geprüft, erst dann trennt sich das Gerät. Bei Abbruch oder Verbindungsfehler bleibt es bei der NAS und kann fortsetzen. Auf der NAS wird nichts gelöscht.
+- **Doppelte Rechnungsnummern** (möglich, wenn zwei Geräte vor dem Abgleich je eine Rechnung ausstellen) werden gemeldet. FinDocu ändert ausgestellte Nummern nicht selbst. Stehen beim Ausstellen noch Änderungen aus der Cloud aus, fragt die App vorher nach.
+
 ## v1.5.1 – iPhone-App: Seitenkopf nicht mehr verdeckt, untere Leiste an der richtigen Stelle
 - **Listen-Seiten (Dokumente, Verträge, Fixkosten, Besitz, Rechnungen, Kunden, Journal):** Die Leiste mit Suche und Filtern deckte in der iPhone-App den Seitenkopf zu – Titel und Kennzahlen waren abgeschnitten. Ursache war ein nach oben gezogener Abdeck-Schatten in Höhe der Statusleiste; jetzt deckt ein fester Streifen nur die Statusleiste selbst ab.
 - **Untere Leiste, ＋ und „Zurück“** standen in der iPhone-App auf kurzen Seiten um die Höhe der Statusleiste zu hoch. Die Web-Ansicht bekommt vom System keinen zusätzlichen Einzug mehr (\`contentInsetAdjustmentBehavior = .never\` im iOS-Plugin). **Am Gerät noch nicht bestätigt.**
