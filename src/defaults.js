@@ -36,7 +36,7 @@ export const DEFAULT_SETTINGS = {
  "sort:konten": "{\"k\":\"datum\",\"d\":1}",
  "stmtZoomUi": "\"schwebend\"",
  "astView": "\"list\"",
- "design": "{\"preset\":\"gold\",\"neg\":\"#9333ea\",\"style\":\"graphit\",\"font\":\"lora\",\"fontHead\":\"same\",\"pos\":\"#00c52d\",\"posList\":[\"#00c52d\"],\"outNeg\":true,\"flatAcc\":{\"graphit\":\"#c8a24a\"},\"flatAccList\":[\"#669c35\"]}",
+ "design": "{\"preset\":\"gold\",\"neg\":\"#9333ea\",\"style\":\"apple\",\"font\":\"lora\",\"fontHead\":\"same\",\"pos\":\"#00c52d\",\"posList\":[\"#00c52d\"],\"outNeg\":true,\"flatAcc\":{\"graphit\":\"#c8a24a\",\"apple\":\"#c8a24a\"},\"flatAccList\":[\"#669c35\"]}",
  "dev:uiScale": "{\"btn\":85,\"menu\":90}",
  "sideW": "390"
 };
@@ -45,4 +45,22 @@ try {
     !["nav", "design", "accounts", "theme", "settingsOrder"].some((k) => localStorage.getItem(k) != null);
   if (fresh) for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) if (localStorage.getItem(k) == null) localStorage.setItem(k, v);
   if (typeof localStorage !== "undefined" && !localStorage.getItem("findocuDefaults")) localStorage.setItem("findocuDefaults", fresh ? "applied-v1" : "skipped-v1");
+} catch {}
+
+// v1.7.0: Stil „Apple“ ist der neue Standard. Ein früher gewählter Stil wird auf jedem Gerät genau einmal umgestellt;
+// der alte bleibt in stylePrev stehen und ist unter Einstellungen → Design weiter wählbar. Die Markierungsfarbe wird übernommen.
+try {
+  if (typeof localStorage !== "undefined" && !localStorage.getItem("dev:appleDefault")) {
+    localStorage.setItem("dev:appleDefault", "1");
+    const raw = localStorage.getItem("design");
+    if (raw) {
+      const d = JSON.parse(raw) || {};
+      if (d.style !== "apple") {
+        const old = d.style || "klassisch";
+        d.stylePrev = old; d.style = "apple";
+        if (d.flatAcc && d.flatAcc[old] && !d.flatAcc.apple) d.flatAcc = { ...d.flatAcc, apple: d.flatAcc[old] };
+        localStorage.setItem("design", JSON.stringify(d));
+      }
+    }
+  }
 } catch {}

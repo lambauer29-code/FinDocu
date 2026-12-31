@@ -3,7 +3,7 @@ const e=`# FinDocu – Finanzen und Dokumente (PWA)
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
 ## v1.7.0 – Neuer Stil „Apple“
-Zusätzlicher Stil unter Einstellungen → Design → Stil. Alle bisherigen Stile bleiben unverändert.
+Neuer Stil unter Einstellungen → Design → Stil und ab jetzt der **Standard**: Ein früher gewählter Stil wird auf jedem Gerät einmal auf „Apple“ umgestellt und bleibt dort weiter wählbar; die Markierungsfarbe wird übernommen. Alle bisherigen Stile bleiben unverändert.
 - **Glas nur auf Bedienelementen:** Leiste unten, Plus-Knopf, Knöpfe im Kopf und aufklappende Menüs. Listen, Karten und Beträge bleiben ruhig und ohne Rahmen.
 - **Handy:** schwebende Leiste, der Plus-Knopf sitzt daneben und verdeckt keine Beträge mehr.
 - **Großer Bildschirm (iPad, Mac, Web):** schwebende Seitenleiste aus Glas.
