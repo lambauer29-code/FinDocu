@@ -8099,6 +8099,7 @@ function parseVcf(text) {
 /* ======================= Design-Stile (v0.96): mehr als Farben – Schrift, Ecken, Schatten, Dichte, Kartenform ======================= */
 const STYLE_FONTS = { inter: "Inter:wght@400;500;600;700;800", fraunces: "Fraunces:wght@500;600;700", grotesk: "Space+Grotesk:wght@500;600;700", mono: "JetBrains+Mono:wght@400;600;700", nunito: "Nunito:wght@500;700;800", archivo: "Archivo+Black" };
 const UI_STYLES = [
+  ["apple", "Apple", "Glas auf Leiste & Knöpfen · ruhige Inhalte · Systemschrift", ["inter"], { bg: "#000", card: "#1c1c1e", txt: "#fff", acc: "#d9b45f", r: 16, font: "-apple-system,system-ui,sans-serif", flat: true }],
   ["graphit", "Graphit", "flach & ruhig · neutral, Akzent Blau", [], { bg: "#1c1c1c", card: "#2c2c2c", txt: "#ececec", acc: "#7fb0ff", r: 12, font: "-apple-system,system-ui,sans-serif", bd: "0.5px solid #ffffff17", flat: true }],
   ["sand", "Sand", "flach & warm · Ton-Orange, Titel mit Serifen", [], { bg: "#1f1e1b", card: "#302e29", txt: "#efe9df", acc: "#e08a5a", r: 12, font: "-apple-system,system-ui,sans-serif", bd: "0.5px solid #f5e9d417", flat: true }],
   ["nacht", "Nacht", "flach & kontrastreich · Akzent Petrol", [], { bg: "#0f1112", card: "#1d2324", txt: "#e8eeee", acc: "#2dd4bf", r: 12, font: "-apple-system,system-ui,sans-serif", bd: "0.5px solid #ffffff14", flat: true }],
@@ -8123,6 +8124,7 @@ function applyIcons(st, sz) { if (typeof document === "undefined") return; const
 applyIcons(ls.get("iconStyle", "a"), ls.get("iconSize", 32));
 function applyUiStyle(id) {
   const c = document.documentElement.classList; UI_STYLES.forEach(([k]) => c.remove("sty-" + k)); if (id && id !== "klassisch") c.add("sty-" + id);
+  if (id === "apple") c.add("sty-graphit");   // v1.7.0: „Apple“ baut auf dem flachen Grundstil auf
   const st = UI_STYLES.find((x) => x[0] === id);
   loadFontSpecs((st?.[3] || []).map((f) => STYLE_FONTS[f]));   // v1.5.0: aus der App selbst statt von Google Fonts
 }
@@ -8159,7 +8161,9 @@ function loadFonts(ids, linkId) {
   loadFontSpecs([...new Set(ids)].map(fontById).filter((f) => f?.[3]).map((f) => f[3]));
 }
 function applyAppFonts(design) {
-  const r = document.documentElement, body = fontById(design.font), head = design.fontHead === "same" || !design.fontHead ? body : fontById(design.fontHead);
+  // v1.7.0: im Stil „Apple“ gilt immer die Systemschrift (auf Apple-Geräten San Francisco, sonst Inter aus der App)
+  const sysF = design.style === "apple" ? ["apple", "System", '-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",Roboto,system-ui,sans-serif', null, ""] : null;
+  const r = document.documentElement, body = sysF || fontById(design.font), head = sysF || (design.fontHead === "same" || !design.fontHead ? body : fontById(design.fontHead));
   r.classList.toggle("ufont", !!body); r.classList.toggle("uhfont", !!head);
   body ? r.style.setProperty("--uf", body[2]) : r.style.removeProperty("--uf");
   head ? r.style.setProperty("--uhf", head[2]) : r.style.removeProperty("--uhf");
@@ -12342,6 +12346,89 @@ body::before{content:"";position:fixed;left:0;right:0;top:0;height:env(safe-area
 .modegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:10px 0}.modecard:disabled{cursor:default;opacity:1}
 .modenow{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc);vertical-align:2px}
 .dupbox{border:1px solid color-mix(in srgb,var(--neg,#ef4444) 45%,var(--line));border-radius:14px;padding:12px 14px;margin:0 0 12px;background:var(--card)}.dupbox ul{margin:8px 0;padding:0;list-style:none;display:grid;gap:6px}.dupbox li{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+
+/* ===== v1.7.0 Stil „Apple“: Glas nur auf Bedienelementen (Leiste, Plus, Kopf-Knöpfe, Menüs), Inhalte ruhig und ohne Rahmen.
+   Baut auf den flachen Stilen auf (html trägt zusätzlich sty-graphit). A = html.sty-apple mit hoher Spezifität. ===== */
+html.sty-apple:is(html,#_#_){--gl:rgba(255,255,255,.52);--gl-b:rgba(255,255,255,.9);--gl-hi:#fff;--sec:rgba(60,60,67,.62);--seg:rgba(118,118,128,.14);--segon:#fff;--acct:color-mix(in srgb,var(--acc) 58%,#000);--glsh:inset 0 1px .5px #fff,inset 0 -1px 1px rgba(0,0,0,.04),0 6px 24px rgba(0,0,0,.13);
+  --bg:#f2f2f7!important;--card:#fff!important;--card2:#e9e9ee!important;--txt:#000!important;--mut:rgba(60,60,67,.62)!important;--line:rgba(60,60,67,.18)!important;--shadow:none!important}
+html.sty-apple:is(html,#_#_)[data-theme=dark]{--gl:rgba(58,58,62,.44);--gl-b:rgba(255,255,255,.22);--gl-hi:rgba(255,255,255,.38);--sec:rgba(235,235,245,.6);--seg:rgba(118,118,128,.24);--segon:#636366;--acct:var(--acc);--glsh:inset 0 1px .5px rgba(255,255,255,.38),inset 0 -1px 1px rgba(255,255,255,.08),0 8px 28px rgba(0,0,0,.28);
+  --bg:#000!important;--card:#1c1c1e!important;--card2:#2c2c2e!important;--txt:#fff!important;--mut:rgba(235,235,245,.6)!important;--line:rgba(84,84,88,.55)!important}
+html.sty-apple:is(html,#_#_) body{letter-spacing:-.012em!important;word-spacing:0!important}html.sty-apple:is(html,#_#_) body,html.sty-apple:is(html,#_#_) .app{background:var(--bg)!important}
+html.sty-apple:is(html,#_#_) .app :is(h1,h2,h3,h4,b,span,small,button,p,label,div){word-spacing:0!important}
+html.sty-apple:is(html,#_#_) header.top h1{font-weight:700!important;letter-spacing:-.022em!important}
+/* Glas-Material */
+html.sty-apple:is(html,#_#_) :is(.topicons,nav.mtabbar,.fab,.hubtools .btn,.lbfilter,.lbmore,.floatback,.addplus,.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){background:linear-gradient(180deg,color-mix(in srgb,var(--gl-hi) 14%,transparent),transparent 45%),var(--gl)!important;-webkit-backdrop-filter:blur(14px) saturate(190%)!important;backdrop-filter:blur(14px) saturate(190%)!important;border:.5px solid var(--gl-b)!important;box-shadow:var(--glsh)!important}
+html.sty-apple:is(html,#_#_) :is(.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){-webkit-backdrop-filter:blur(30px) saturate(190%)!important;backdrop-filter:blur(30px) saturate(190%)!important;border-radius:20px!important;background:color-mix(in srgb,var(--card) 72%,transparent)!important}
+html.sty-apple:is(html,#_#_) .topactions{background:none!important;border:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;gap:8px!important}
+html.sty-apple:is(html,#_#_) .topicons{border-radius:22px!important;padding:3px 5px!important}
+html.sty-apple:is(html,#_#_) .topicons .eyebtn{color:var(--txt)!important;background:none!important;border:0!important}html.sty-apple:is(html,#_#_) .topicons .eyebtn svg{stroke:var(--txt)!important;color:var(--txt)!important}
+html.sty-apple:is(html,#_#_) .addplus{width:44px!important;height:44px!important;border-radius:50%!important;color:var(--acct)!important;font-weight:400!important}
+/* Inhalt */
+html.sty-apple:is(html,#_#_) :is(.httile,.hubtile,section.tile,.tile,.hero,.khero,.mscard,.fscard,.kpi){background:var(--card)!important;border:0!important;box-shadow:none!important;border-radius:22px!important}
+html.sty-apple:is(html,#_#_) .httile{padding:14px 16px!important}html.sty-apple:is(html,#_#_) .httile small{color:var(--sec)!important;font-weight:500!important}
+html.sty-apple:is(html,#_#_) .httile b{font-weight:650!important;letter-spacing:-.025em!important;font-variant-numeric:tabular-nums}html.sty-apple:is(html,#_#_) .httile span{color:var(--sec)!important}
+html.sty-apple:is(html,#_#_) .httile.bad :is(b,small){color:#d70015!important}html.sty-apple:is(html,#_#_) .httile.pos b{color:#1c8a3c!important}html.sty-apple:is(html,#_#_) .httile.warn b{color:#b25a00!important}
+html.sty-apple:is(html,#_#_)[data-theme=dark] .httile.bad :is(b,small){color:#ff453a!important}html.sty-apple:is(html,#_#_)[data-theme=dark] .httile.pos b{color:#30d158!important}html.sty-apple:is(html,#_#_)[data-theme=dark] .httile.warn b{color:#ff9f0a!important}
+html.sty-apple:is(html,#_#_) .seg{background:var(--seg)!important;border:0!important;border-radius:20px!important;padding:3px!important}
+html.sty-apple:is(html,#_#_) .seg>button{border:0!important;background:none!important;border-radius:17px!important;font-weight:500!important;color:var(--txt)!important}
+html.sty-apple:is(html,#_#_) .seg>button.on{background:var(--segon)!important;font-weight:650!important;box-shadow:0 2px 6px rgba(0,0,0,.14)!important;color:var(--txt)!important}
+html.sty-apple:is(html,#_#_) .tilehead b{font-weight:700!important}
+html.sty-apple:is(html,#_#_) .btn{border-radius:14px!important;font-weight:600!important}html.sty-apple:is(html,#_#_) .btn:not(.primary):not(.danger){background:var(--card2)!important;border-color:transparent!important;color:var(--txt)!important}
+html.sty-apple:is(html,#_#_) .tile .btn:not(.primary),html.sty-apple:is(html,#_#_) .win .btn:not(.primary){background:var(--seg)!important}
+html.sty-apple:is(html,#_#_) .btn.primary{background:var(--acc)!important;border-color:transparent!important;color:#fff!important}html.sty-apple:is(html,#_#_)[data-theme=dark] .btn.primary{color:#000!important}
+html.sty-apple:is(html,#_#_) .btn.sm,html.sty-apple:is(html,#_#_) .chip{border-radius:999px!important}
+html.sty-apple:is(html,#_#_) .topactions .btn.addplus{width:44px!important;height:44px!important;border-radius:50%!important;color:var(--acct)!important;font-weight:400!important;background:linear-gradient(180deg,color-mix(in srgb,var(--gl-hi) 14%,transparent),transparent 45%),var(--gl)!important;border:.5px solid var(--gl-b)!important}
+html.sty-apple:is(html,#_#_) .hubtools .btn{border-radius:18px!important;padding:0 14px!important;color:var(--txt)!important}
+html.sty-apple:is(html,#_#_) .hubtile .tabico.hassvg .tabemo{display:none!important}
+html.sty-apple:is(html,#_#_) .hubtile .tabico.hassvg{display:grid!important;place-items:center;width:38px!important;height:38px!important;border-radius:11px;background:var(--c,#0a84ff)!important}
+html.sty-apple:is(html,#_#_) .hubtile .tabico.hassvg svg{display:block!important;width:23px!important;height:23px!important;color:#fff!important;stroke:#fff!important}
+html.sty-apple:is(html,#_#_) .hubtile:nth-child(6n+1){--c:#0a84ff}html.sty-apple:is(html,#_#_) .hubtile:nth-child(6n+2){--c:#5e5ce6}html.sty-apple:is(html,#_#_) .hubtile:nth-child(6n+3){--c:#30a852}html.sty-apple:is(html,#_#_) .hubtile:nth-child(6n+4){--c:#c98a10}html.sty-apple:is(html,#_#_) .hubtile:nth-child(6n+5){--c:#7d7d85}html.sty-apple:is(html,#_#_) .hubtile:nth-child(6n+6){--c:#e0453a}
+html.sty-apple:is(html,#_#_) .hubtile b{font-weight:650!important}html.sty-apple:is(html,#_#_) .hubtile small:not(.bad):not(.warn){color:var(--sec)!important}
+html.sty-apple:is(html,#_#_) .lbar{background:var(--bg)!important;border:0!important;box-shadow:none!important}
+html.sty-apple:is(html,#_#_) .searchbar{background:var(--seg)!important;border:0!important;border-radius:22px!important;box-shadow:none!important}
+html.sty-apple:is(html,#_#_) .searchbar input{background:none!important;border:0!important;box-shadow:none!important}
+html.sty-apple:is(html,#_#_) .searchbar>span:first-child{filter:grayscale(1);opacity:.6}
+html.sty-apple:is(html,#_#_) .lbtab{background:var(--seg)!important;border:0!important;font-weight:550!important;color:var(--txt)!important}
+html.sty-apple:is(html,#_#_) .lbtab.on{background:var(--txt)!important;color:var(--bg)!important}html.sty-apple:is(html,#_#_) .lbtab.on small{color:inherit!important;opacity:.6}
+html.sty-apple:is(html,#_#_) .docbox :is(.swfront,.ditem){background:var(--card)!important}
+html.sty-apple:is(html,#_#_) .win{background:var(--bg)!important;border:0!important;border-radius:26px!important;box-shadow:0 30px 80px rgba(0,0,0,.35)!important}
+html.sty-apple:is(html,#_#_) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),select,textarea,.selbtn){border-radius:12px!important}
+html.sty-apple:is(html,#_#_) .stylecard,html.sty-apple:is(html,#_#_) .fontcard,html.sty-apple:is(html,#_#_) .preset,html.sty-apple:is(html,#_#_) .modecard{border-radius:20px!important}
+/* Handy: schwebende Leiste, Plus daneben */
+@media (max-width:900px){
+html.sty-apple:is(html,#_#_) header.top h1{font-size:34px!important}
+html.sty-apple:is(html,#_#_) nav.mtabbar{left:16px!important;right:calc(16px + 58px + 8px)!important;width:auto!important;height:62px!important;border-radius:31px!important;padding:4px!important;bottom:calc(env(safe-area-inset-bottom) + 10px)!important;overflow:hidden!important;display:flex!important;align-items:center!important;gap:0!important}
+html.sty-apple:is(html,#_#_) nav.mtabbar::before,html.sty-apple:is(html,#_#_) nav.mtabbar::after{display:none!important}
+html.sty-apple:is(html,#_#_) nav.mtabbar>button{height:54px!important;border-radius:27px!important;color:var(--txt)!important;padding:0!important;min-width:0!important;opacity:1!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:2px!important;flex:1 1 0!important;margin:0!important;border:0!important;background:none!important;box-shadow:none!important}
+html.sty-apple:is(html,#_#_) nav.mtabbar>button :is(.tabico,.tl){margin:0!important;padding:0!important;line-height:1.15!important;height:auto!important;background:none!important}
+html.sty-apple:is(html,#_#_) nav.mtabbar>button .tl{font-size:10px!important;font-weight:600!important;color:inherit!important}
+html.sty-apple:is(html,#_#_) nav.mtabbar>button svg{width:23px!important;height:23px!important;stroke-width:1.9}
+html.sty-apple:is(html,#_#_) nav.mtabbar>button.on{background:color-mix(in srgb,var(--txt) 10%,transparent)!important;color:var(--acct)!important}
+html.sty-apple:is(html,#_#_) .fab{right:16px!important;left:auto!important;bottom:calc(env(safe-area-inset-bottom) + 12px)!important;top:auto!important;width:58px!important;height:58px!important;border-radius:50%!important;color:var(--acct)!important;font-weight:400!important;font-size:27px!important}
+html.sty-apple:is(html,#_#_) .fab *{color:var(--acct)!important}
+html.sty-apple:is(html,#_#_) .floatback{color:var(--txt)!important;border-radius:50%!important}
+html.sty-apple:is(html,#_#_) .fabmenu{bottom:calc(env(safe-area-inset-bottom) + 82px)!important}
+html.sty-apple:is(html,#_#_) .lbar{padding-left:0!important;padding-right:0!important}
+html.sty-apple:is(html,#_#_) .lbrow{display:flex!important;align-items:center!important;gap:8px!important}
+html.sty-apple:is(html,#_#_) .searchbar{height:44px!important;min-height:0!important;margin:0!important;padding:0 14px!important;flex:1!important}
+html.sty-apple:is(html,#_#_) .searchbar input{font-size:17px!important;padding:0 4px!important}
+html.sty-apple:is(html,#_#_) .lbrow :is(.lbfilter,.lbmore){height:44px!important;width:44px!important;min-width:44px!important;min-height:44px!important;margin:0!important;border-radius:22px!important;display:grid!important;place-items:center;padding:0!important;color:var(--txt)!important;font-size:18px!important}
+html.sty-apple:is(html,#_#_) .vehpick{display:flex!important;align-items:center!important;margin:0!important;min-width:44px}
+html.sty-apple:is(html,#_#_) .httile b{font-size:23px!important}html.sty-apple:is(html,#_#_) .httile small{font-size:13px!important}html.sty-apple:is(html,#_#_) .httile span{font-size:12.5px!important}
+}
+/* Großer Bildschirm (iPad, Mac, Web): schwebende Seitenleiste aus Glas */
+@media (min-width:901px){
+html.sty-apple:is(html,#_#_) nav.bottom:not(.mtabbar){background:linear-gradient(180deg,color-mix(in srgb,var(--gl-hi) 10%,transparent),transparent 30%),color-mix(in srgb,var(--card) 62%,transparent)!important;-webkit-backdrop-filter:blur(30px) saturate(190%)!important;backdrop-filter:blur(30px) saturate(190%)!important;border:.5px solid var(--gl-b)!important;box-shadow:var(--glsh)!important;border-radius:24px!important;margin:10px 0 10px 10px!important;height:auto!important}
+html.sty-apple:is(html,#_#_) nav.bottom:not(.mtabbar) .brand{background:color-mix(in srgb,var(--card) 88%,transparent)!important;-webkit-backdrop-filter:blur(18px)!important;backdrop-filter:blur(18px)!important;border:0!important;border-radius:24px 24px 0 0}
+html.sty-apple:is(html,#_#_) nav.bottom:not(.mtabbar)>button{border-radius:12px!important;border:0!important}
+html.sty-apple:is(html,#_#_) nav.bottom:not(.mtabbar)>button.on{background:color-mix(in srgb,var(--txt) 9%,transparent)!important;color:var(--acct)!important;box-shadow:none!important}
+html.sty-apple:is(html,#_#_) nav.bottom:not(.mtabbar)>button.on :is(.tl,svg){color:var(--acct)!important}
+html.sty-apple:is(html,#_#_) nav.bottom .acctree .accitem{border-radius:10px!important}
+html.sty-apple:is(html,#_#_) .tile,html.sty-apple:is(html,#_#_) .hero{border-radius:20px!important}
+}
+/* Weniger Transparenz gewünscht oder kein Weichzeichner vorhanden: feste Flächen */
+@media (prefers-reduced-transparency:reduce){html.sty-apple:is(html,#_#_){--gl:var(--card2)}html.sty-apple:is(html,#_#_) :is(.topicons,nav.bottom,.fab,.hubtools .btn,.lbfilter,.lbmore,.floatback,.addplus,.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--card2)!important}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){html.sty-apple:is(html,#_#_) :is(.topicons,nav.bottom,.fab,.hubtools .btn,.lbfilter,.lbmore,.floatback,.addplus,.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){background:var(--card2)!important}}
 
 `;
 

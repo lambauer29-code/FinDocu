@@ -155,6 +155,7 @@ function DesignSettings({ design, setDesign, theme }) {
       <ViewSettings />
       <h4 className="subhead">Schriftart</h4>
       <p className="muted small">Schrift für Text und Überschriften der ganzen App – unabhängig vom Stil wählbar. Die Größen stellst du unter „Schriftgrößen“ ein.</p>
+      {design.style === "apple" && <p className="muted small"><b>Im Stil „Apple“ gilt immer die Systemschrift.</b> Deine Auswahl hier bleibt gespeichert und gilt wieder, sobald du einen anderen Stil wählst.</p>}
       <FontPicker design={design} pick={pick} />
       <h4 className="subhead">Farbstil</h4>
       <p className="muted small">Farbstil der App – Voreinstellungen angelehnt an bekannte Finanz- und Dokumenten-Apps. Auf die Kreise tippen, um einzelne Farben anzupassen (Akzent · Zweitfarbe · Hintergrund {theme === "dark" ? "Nacht" : "Tag"}).</p>

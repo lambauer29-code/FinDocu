@@ -2,6 +2,16 @@
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.7.0 – Neuer Stil „Apple“
+Zusätzlicher Stil unter Einstellungen → Design → Stil. Alle bisherigen Stile bleiben unverändert.
+- **Glas nur auf Bedienelementen:** Leiste unten, Plus-Knopf, Knöpfe im Kopf und aufklappende Menüs. Listen, Karten und Beträge bleiben ruhig und ohne Rahmen.
+- **Handy:** schwebende Leiste, der Plus-Knopf sitzt daneben und verdeckt keine Beträge mehr.
+- **Großer Bildschirm (iPad, Mac, Web):** schwebende Seitenleiste aus Glas.
+- **Schrift:** immer die Systemschrift (auf Apple-Geräten San Francisco, sonst Inter aus der App). Die eigene Schriftwahl bleibt gespeichert und gilt wieder bei jedem anderen Stil.
+- Bereichs-Kacheln mit farbigen Symbolen statt Emojis. Die Markierungsfarbe kommt weiter aus dem Farbstil.
+- Bei „Transparenz reduzieren“ oder ohne Weichzeichner werden feste Flächen verwendet.
+- Das Glas ist nachgebaut (Web-Oberfläche), kein System-Material von Apple.
+
 ## v1.6.0 – Zwei Betriebsarten: „Nur App“ oder „Mit meiner NAS“
 Eine App für beide Varianten, je Gerät wählbar.
 - **Beim ersten Start** fragt FinDocu, wo die Daten liegen sollen. Wer schon Daten hat, wird nicht gefragt und bleibt, wie er ist.
