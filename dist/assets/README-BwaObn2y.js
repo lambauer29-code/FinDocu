@@ -2,6 +2,16 @@ const e=`# FinDocu – Finanzen und Dokumente (PWA)
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.8.0 – Stil „Apple“ für die ganze App
+Der Stil „Apple“ gilt jetzt nicht nur für Leiste und Knöpfe, sondern für Symbole, Listen, Formulare, Dialoge und die Einstellungen. Alle anderen Stile bleiben unverändert.
+
+- **Linien-Symbole statt Emojis:** In Listen, Knöpfen, Filtern, im Plus-Menü und mitten im Text erscheinen schlichte Linien-Symbole. In Auswahllisten und Platzhaltern steht nur der Text. Textzeichen wie ✓ und Pfeile bleiben. Die Symbole in der Einstellungs-Liste bleiben die gewohnten Emojis.
+- **Listen:** „Zu erledigen“ und das Plus-Menü mit farbigen Symbol-Kacheln, Trennlinien beginnen nach dem Symbol, Gruppentitel nicht mehr in Großbuchstaben.
+- **Formulare:** gefüllte Felder ohne Rahmen, größere Schrift. Häkchen mit Beschriftung sind Schalter, kleine Häkchen in Zeilen runde Auswahlpunkte.
+- **Handy:** Dialoge kommen als Blatt von unten, der Zurück-Knopf sitzt oben links.
+- **Großer Bildschirm:** Einstellungen zweispaltig – links die gruppierte Liste, rechts der gewählte Bereich. Sortieren der Bereiche per Ziehen und Auf-/Zuklappen gibt es in diesem Stil nicht (in den anderen Stilen weiterhin).
+- Technik: eigener JSX-Einstieg \`src/aicon\` (siehe \`vite.config.js\`), der nur im Stil „Apple“ Emojis beim Erzeugen der Elemente ersetzt.
+
 ## v1.7.0 – Neuer Stil „Apple“
 Neuer Stil unter Einstellungen → Design → Stil und ab jetzt der **Standard**: Ein früher gewählter Stil wird auf jedem Gerät einmal auf „Apple“ umgestellt und bleibt dort weiter wählbar; die Markierungsfarbe wird übernommen. Alle bisherigen Stile bleiben unverändert.
 - **Glas nur auf Bedienelementen:** Leiste unten, Plus-Knopf, Knöpfe im Kopf und aufklappende Menüs. Listen, Karten und Beträge bleiben ruhig und ohne Rahmen.

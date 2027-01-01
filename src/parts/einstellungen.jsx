@@ -698,12 +698,14 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
   const [secOrder, setSecOrder] = useState(() => ls.get("settingsOrder", []));
   const phoneSet = useMedia("(max-width:700px)");
   const [drill, setDrill] = useState("");
+  // v1.8.0 Stil „Apple“ am großen Bildschirm: gruppierte Liste links, gewählter Bereich rechts (wie die Einstellungen am iPad/Mac).
+  const appleSplit = !phoneSet && typeof document !== "undefined" && document.documentElement.classList.contains("sty-apple");
   useEdgeBack(() => setDrill(""), phoneSet && !!drill);
   useEffect(() => { const on = phoneSet && !!drill && !only; document.documentElement.classList.toggle("setdrill-on", on); return () => document.documentElement.classList.remove("setdrill-on"); }, [phoneSet, drill, only]);
   const [secClosed, setSecClosed] = useState(() => ls.get("settingsClosed", null) ?? ["design", "datenschutz", "import", "nav-tabs", "nav-accounts", "budgets", "meinedaten", "rechnungen", "rechnungsdesign", "mahnwesen", "artikel", "kontaktarten", "docgroups", "doccats", "rules", "trash", "backup", "verbindung"]);
   useEffect(() => {
     const id = ls.get("openSettingsSec", null); if (!id) return; ls.set("openSettingsSec", null);
-    setSecClosed((l) => l.filter((x) => x !== id)); if (phoneSet && !only) setDrill(id);
+    setSecClosed((l) => l.filter((x) => x !== id)); if ((phoneSet || appleSplit) && !only) setDrill(id);
     setTimeout(() => document.getElementById("sec-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
   }, []);
   useEffect(() => ls.set("settingsOrder", secOrder), [secOrder]);
@@ -1004,9 +1006,9 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
   };
   if (only) return <div className="settings onlysec">{sections[only]}</div>;
   const order = mergeOrder(secOrder, SET_IDS).filter((id) => id !== "backup");
-  if (phoneSet) {
+  if (phoneSet || appleSplit) {
     const titleOf = (id) => React.Children.toArray(sections[id]?.props?.children)[0]?.props?.title || SET_TITLES[id] || id;
-    if (drill && sections[drill]) return (
+    if (!appleSplit && drill && sections[drill]) return (
       <SetCtx.Provider value={{ order, collapsed: [], dnd: secDnd, toggle: () => {} }}>
         <div className="settings setdrill">
           <div className="docsubbar"><button className="navback" data-fback="1" onClick={() => setDrill("")}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg><span>Einstellungen</span></button></div>
@@ -1018,14 +1020,25 @@ function Settings({ only = "", theme, design, setDesign, themeMode, setThemeMode
     const groups = SET_GROUPS.map(([g, ids]) => [g, show.filter((id) => ids.includes(id))]).filter(([, l]) => l.length);
     const rest = show.filter((id) => !SET_GROUPS.some(([, ids]) => ids.includes(id)));
     if (rest.length) groups.push(["Weitere", rest]);
-    return (<div className="settings setlist">
+    const cur = appleSplit ? (sections[drill] ? drill : show[0]) : "";
+    const listEl = (<div className="settings setlist">
       {groups.map(([g, ids]) => <section key={g}><h4 className="setgrouph">{g}</h4>
         <div className="setgroup">{ids.map((id) => (
-          <button key={id} className="setrow" onClick={() => { setDrill(id); window.scrollTo(0, 0); document.querySelector(".fitscroll,.main")?.scrollTo?.(0, 0); }}>
+          <button key={id} className={"setrow" + (cur === id ? " on" : "")} onClick={() => { setDrill(id); window.scrollTo(0, 0); document.querySelector(".fitscroll,.main")?.scrollTo?.(0, 0); }}>
             <span className="setico" aria-hidden="true">{SET_ICONS[id] || "⚙️"}</span><span className="grow">{titleOf(id)}</span>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
           </button>))}</div></section>)}
       <p className="muted small appver">FinDocu Version {APP_VER}</p>
+    </div>);
+    if (!appleSplit) return listEl;
+    return (<div className="setsplit">
+      {listEl}
+      <SetCtx.Provider value={{ order, collapsed: [], dnd: secDnd, toggle: () => {} }}>
+        <div className="settings setdrill" key={cur}>
+          <h2 className="setdrilltitle">{titleOf(cur)}</h2>
+          {sections[cur]}
+        </div>
+      </SetCtx.Provider>
     </div>);
   }
   const ctx = { order, collapsed: secClosed, dnd: secDnd,

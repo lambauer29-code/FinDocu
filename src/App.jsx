@@ -12429,6 +12429,70 @@ html.sty-apple:is(html,#_#_) .tile,html.sty-apple:is(html,#_#_) .hero{border-rad
 /* Weniger Transparenz gewünscht oder kein Weichzeichner vorhanden: feste Flächen */
 @media (prefers-reduced-transparency:reduce){html.sty-apple:is(html,#_#_){--gl:var(--card2)}html.sty-apple:is(html,#_#_) :is(.topicons,nav.bottom,.fab,.hubtools .btn,.lbfilter,.lbmore,.floatback,.addplus,.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--card2)!important}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){html.sty-apple:is(html,#_#_) :is(.topicons,nav.bottom,.fab,.hubtools .btn,.lbfilter,.lbmore,.floatback,.addplus,.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){background:var(--card2)!important}}
+/* ===== v1.8.0 Stil „Apple“, zweiter Teil: Symbole, Listen, Formulare, Titel ===== */
+.aic{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;flex:none}
+.aiemo{filter:grayscale(1);opacity:.8}
+/* v1.8.0: Symbole im Fließtext, Einstellungen am großen Bildschirm zweispaltig */
+.setsplit{display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);gap:28px;align-items:start;width:100%;max-width:1180px}
+.setsplit>.setlist{position:sticky;top:12px;max-height:calc(100vh - 110px);overflow:auto;padding-right:4px;display:flex!important;flex-direction:column;align-items:stretch;gap:18px;max-width:none}.setsplit>.setlist>section{width:100%}.setsplit .setrow{font-size:15px!important;min-height:42px!important}
+.setsplit>.setdrill{max-width:760px}
+html.sty-apple:is(html,#_#_) .setsplit .setrow.on{background:color-mix(in srgb,var(--acc) 16%,transparent)!important}
+html.sty-apple:is(html,#_#_) .setsplit .setdrilltitle{font-size:28px!important;font-weight:700!important;letter-spacing:-.02em!important;margin:2px 0 14px!important}
+/* Schalter statt Häkchen (label.check); kleine Häkchen in Zeilen werden runde Auswahlpunkte */
+html.sty-apple:is(html,#_#_) label.check:not(.mini){display:flex!important;align-items:center!important;justify-content:space-between!important;gap:14px!important;color:var(--txt)!important;min-height:44px}
+html.sty-apple:is(html,#_#_) label.check:not(.mini)>input[type=checkbox]{order:2;margin:0 0 0 auto!important}
+html.sty-apple:is(html,#_#_) :is(label.check:not(.mini)>input[type=checkbox],input.switch){appearance:none!important;-webkit-appearance:none!important;width:51px!important;height:31px!important;min-height:0!important;border-radius:999px!important;background:var(--seg)!important;position:relative;cursor:pointer;flex:none!important;transition:background .2s;padding:0!important;border:0!important;outline:0!important}
+html.sty-apple:is(html,#_#_) :is(label.check:not(.mini)>input[type=checkbox],input.switch)::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.25);transition:transform .2s}
+html.sty-apple:is(html,#_#_) :is(label.check:not(.mini)>input[type=checkbox],input.switch):checked{background:#34c759!important}
+html.sty-apple:is(html,#_#_) :is(label.check:not(.mini)>input[type=checkbox],input.switch):checked::after{transform:translateX(20px)}
+html.sty-apple:is(html,#_#_) :is(label.check:not(.mini)>input[type=checkbox],input.switch):disabled{opacity:.45}
+html.sty-apple:is(html,#_#_) :is(label.mini,label.fwqrow,td,th,.frow)>input[type=checkbox]:not(.switch){appearance:none!important;-webkit-appearance:none!important;width:22px!important;height:22px!important;min-height:0!important;border-radius:50%!important;border:1.5px solid var(--sec)!important;background:none!important;position:relative;flex:none;cursor:pointer;padding:0!important;vertical-align:-5px}
+html.sty-apple:is(html,#_#_) :is(label.mini,label.fwqrow,td,th,.frow)>input[type=checkbox]:not(.switch):checked{background:var(--acc)!important;border-color:var(--acc)!important}
+html.sty-apple:is(html,#_#_) :is(label.mini,label.fwqrow,td,th,.frow)>input[type=checkbox]:not(.switch):checked::after{content:"";position:absolute;left:7px;top:3px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+@media (max-width:900px){
+/* Zurück-Knopf oben links, in der Zeile der Kopf-Knöpfe */
+html.sty-apple:is(html,#_#_) .floatback{top:calc(env(safe-area-inset-top) + 12px)!important;bottom:auto!important;left:16px!important;width:44px!important;height:44px!important}
+html.jpopen:is(html,#_#_).sty-apple .floatback{top:calc(env(safe-area-inset-top) + 12px)!important;bottom:auto!important}
+/* Dialoge als Blatt von unten */
+html.sty-apple:is(html,#_#_) .sheet{align-items:flex-end!important;background:rgba(0,0,0,.45)!important}
+html.sty-apple:is(html,#_#_) .sheet>.panel{height:calc(100dvh - env(safe-area-inset-top) - 14px)!important;max-height:none!important;border-radius:26px 26px 0 0!important;animation:aisheet .3s cubic-bezier(.2,.8,.2,1)}
+html.sty-apple:is(html,#_#_) .sheet>.panel .panelhead{padding-top:10px!important;border-radius:26px 26px 0 0}
+
+html.sty-apple:is(html,#_#_) .win{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:100%!important;max-width:none!important;height:auto!important;max-height:calc(100dvh - env(safe-area-inset-top) - 28px)!important;border-radius:26px 26px 0 0!important;transform:none!important;animation:aisheet .28s cubic-bezier(.2,.8,.2,1)!important;padding-bottom:env(safe-area-inset-bottom)!important;box-shadow:0 -12px 50px rgba(0,0,0,.35)!important}
+html.sty-apple:is(html,#_#_) .win::before{content:"";display:block;width:36px;height:5px;border-radius:3px;background:var(--sec);opacity:.45;margin:7px auto 0;flex:none}
+html.sty-apple:is(html,#_#_) .win .panelhead{cursor:default!important;padding-top:6px!important}
+}
+@keyframes aisheet{from{transform:translateY(100%)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){html.sty-apple:is(html,#_#_) .win,html.sty-apple:is(html,#_#_) .sheet>.panel{animation:none!important}}
+/* Symbol-Kacheln wie in den iOS-Einstellungen: farbiges Quadrat, weißes Linien-Symbol */
+html.sty-apple:is(html,#_#_) :is(.htico,.fabmenu button>span:first-child){width:30px!important;height:30px!important;border-radius:8px!important;background:var(--ic,#8e8e93)!important;color:#fff!important;display:inline-grid!important;place-items:center!important;font-size:16px!important;flex:none!important;padding:0!important}
+html.sty-apple:is(html,#_#_) :is(.htico,.fabmenu button>span:first-child) .aic{width:19px;height:19px;margin:0;vertical-align:0}
+html.sty-apple:is(html,#_#_) :is(.htico,.fabmenu button>span:first-child) .aiemo{filter:grayscale(1) brightness(3);opacity:1}
+html.sty-apple:is(html,#_#_) .fabmenu button:nth-child(7n+1){--ic:#0a84ff}html.sty-apple:is(html,#_#_) .fabmenu button:nth-child(7n+2){--ic:#5e5ce6}html.sty-apple:is(html,#_#_) .fabmenu button:nth-child(7n+3){--ic:#34a853}html.sty-apple:is(html,#_#_) .fabmenu button:nth-child(7n+4){--ic:#c98a10}html.sty-apple:is(html,#_#_) .fabmenu button:nth-child(7n+5){--ic:#d9534f}html.sty-apple:is(html,#_#_) .fabmenu button:nth-child(7n+6){--ic:#2aa7b8}
+html.sty-apple:is(html,#_#_) .htrow .htico{--ic:#8e8e93}html.sty-apple:is(html,#_#_) .htrow.bad .htico{--ic:#d9534f}html.sty-apple:is(html,#_#_) .htrow.warn .htico{--ic:#c98a10}
+html.sty-apple:is(html,#_#_) .setico{width:30px!important;height:30px!important;border-radius:8px!important;background:var(--seg)!important;font-size:17px!important}
+/* Gruppierte Listen: keine Rahmen, Trennlinie beginnt nach dem Symbol */
+html.sty-apple:is(html,#_#_) .setgroup{border:0!important;border-radius:14px!important;background:var(--card)!important}
+html.sty-apple:is(html,#_#_) .setgrouph{text-transform:none!important;letter-spacing:0!important;font-size:13px!important;font-weight:400!important;color:var(--sec)!important;margin:0 0 7px 16px!important}
+html.sty-apple:is(html,#_#_) .setrow{min-height:48px!important;padding:7px 14px 7px 16px!important;font-size:17px!important;position:relative;border-top:0!important}
+html.sty-apple:is(html,#_#_) .setrow+.setrow::before,html.sty-apple:is(html,#_#_) .htrow+.htrow::before,html.sty-apple:is(html,#_#_) .fabmenu button+button::before{content:"";position:absolute;left:58px;right:0;top:0;height:.5px;background:var(--line)}
+html.sty-apple:is(html,#_#_) .setrow>svg:last-child{color:var(--sec)!important;opacity:.55;width:15px;height:15px}
+html.sty-apple:is(html,#_#_) .htrow{position:relative;border:0!important;padding:10px 0!important;gap:12px!important;align-items:center!important}
+html.sty-apple:is(html,#_#_) .htrow b.clamp{font-size:16px!important;font-weight:600!important;color:var(--txt)!important;letter-spacing:-.01em}
+html.sty-apple:is(html,#_#_) .htrow small{font-size:13px!important;color:var(--sec)!important}html.sty-apple:is(html,#_#_) .htrow .htv{font-size:16px!important;font-weight:600!important;font-variant-numeric:tabular-nums}
+html.sty-apple:is(html,#_#_) .fabmenu{padding:6px!important}html.sty-apple:is(html,#_#_) .fabmenu button{position:relative;border:0!important;border-radius:14px!important;min-height:52px!important;padding:8px 10px!important}
+html.sty-apple:is(html,#_#_) .fabmenu button b{font-weight:600!important;font-size:16px!important}html.sty-apple:is(html,#_#_) .fabmenu button small{color:var(--sec)!important;font-size:13px!important}
+html.sty-apple:is(html,#_#_) .ditem{border-top:0!important;position:relative;align-items:center!important}html.sty-apple:is(html,#_#_) .ditem+.ditem::before{content:"";position:absolute;left:66px;right:0;top:0;height:.5px;background:var(--line)}
+/* Formulare: gefüllte Felder ohne Rahmen, Beschriftung klein und grau */
+html.sty-apple:is(html,#_#_) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),select,textarea,.selbtn){background-color:var(--seg)!important;border:0!important;box-shadow:none!important;min-height:44px;font-size:17px!important;color:var(--txt)!important}
+html.sty-apple:is(html,#_#_) :is(input,select,textarea):focus{outline:2px solid color-mix(in srgb,var(--acc) 65%,transparent)!important;outline-offset:0!important}
+html.sty-apple:is(html,#_#_) .searchbar input:is(input,#_#_#_#_){background:none!important;background-color:transparent!important;outline:0!important;min-height:0!important}
+html.sty-apple:is(html,#_#_) label{color:var(--sec)}html.sty-apple:is(html,#_#_) input[type=checkbox],html.sty-apple:is(html,#_#_) input[type=radio]{accent-color:var(--acc)}
+html.sty-apple:is(html,#_#_) .win :is(h2,h3){font-weight:700!important;letter-spacing:-.02em!important}
+html.sty-apple:is(html,#_#_) .chip,html.sty-apple:is(html,#_#_) .badge{border:0!important;font-weight:600!important}
+html.sty-apple:is(html,#_#_) .tilehead b{font-size:20px!important;letter-spacing:-.02em!important}
+html.sty-apple:is(html,#_#_) h3,html.sty-apple:is(html,#_#_) .foldersec,html.sty-apple:is(html,#_#_) .mgrouphead{text-transform:none!important;letter-spacing:0!important;color:var(--sec)!important;font-weight:400!important;font-size:13px!important}
+html.sty-apple:is(html,#_#_) .btn .aic{width:17px;height:17px}html.sty-apple:is(html,#_#_) .lbtab .aic{width:15px;height:15px;opacity:.75}
 
 `;
 
