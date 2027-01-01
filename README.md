@@ -2,6 +2,9 @@
 
 Dokumente (PDF/Fotos) hochladen → Claude sortiert in Kategorien, vergibt Tags, liest Absender, Datum, **Beträge** (Brutto/Netto/USt) und **Fristen** aus und liefert den Volltext für die Suche.
 
+## v1.8.1 – Stil „Apple“: sanfte Tiefe
+Kacheln, Listen-Gruppen und Knöpfe heben sich im Stil „Apple“ leicht vom Hintergrund ab: Lichtkante oben, weicher Schatten, Knöpfe geben beim Drücken nach. Im dunklen Modus ist der Hintergrund dafür ein sehr dunkles Grau statt Schwarz. Gilt für Browser, Mac, Windows, iPhone und iPad; andere Stile unverändert.
+
 ## v1.8.0 – Stil „Apple“ für die ganze App
 Der Stil „Apple“ gilt jetzt nicht nur für Leiste und Knöpfe, sondern für Symbole, Listen, Formulare, Dialoge und die Einstellungen. Alle anderen Stile bleiben unverändert.
 

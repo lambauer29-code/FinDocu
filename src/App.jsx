@@ -12429,6 +12429,13 @@ html.sty-apple:is(html,#_#_) .tile,html.sty-apple:is(html,#_#_) .hero{border-rad
 /* Weniger Transparenz gewünscht oder kein Weichzeichner vorhanden: feste Flächen */
 @media (prefers-reduced-transparency:reduce){html.sty-apple:is(html,#_#_){--gl:var(--card2)}html.sty-apple:is(html,#_#_) :is(.topicons,nav.bottom,.fab,.hubtools .btn,.lbfilter,.lbmore,.floatback,.addplus,.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--card2)!important}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){html.sty-apple:is(html,#_#_) :is(.topicons,nav.bottom,.fab,.hubtools .btn,.lbfilter,.lbmore,.floatback,.addplus,.pickmenu,.moremenu,.sharepop,.fabmenu,.sugmenu){background:var(--card2)!important}}
+/* ===== v1.8.1 Stil „Apple“: sanfte Tiefe – Kacheln und Knöpfe heben sich ab (Lichtkante oben, weicher Schatten) ===== */
+html[data-theme=dark].sty-apple:is(html,#_#_){--bg:#0f0f12!important}html[data-theme=dark].sty-apple:is(html,#_#_) body{background:#0f0f12!important}
+html.sty-apple:is(html,#_#_) :is(.httile,section.tile,.hubtile,.setgroup,.mtxlist,.fabmenu){background-image:linear-gradient(180deg,color-mix(in srgb,#fff 8%,transparent),transparent 55%)!important;box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 14%,transparent),0 1px 2px rgba(0,0,0,.3),0 12px 24px -8px rgba(0,0,0,.6)!important}
+html.sty-apple:is(html,#_#_) :is(.btn,.lbtab,.seg,.chip,.selbtn){background-image:linear-gradient(180deg,color-mix(in srgb,#fff 10%,transparent),transparent 60%)!important;box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 18%,transparent),0 3px 8px rgba(0,0,0,.35)!important;transition:transform .12s,box-shadow .12s}
+html.sty-apple:is(html,#_#_) :is(.btn,.lbtab,.chip,.selbtn,.hubtile):active{transform:translateY(1px) scale(.985);box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 10%,transparent),0 1px 2px rgba(0,0,0,.3)!important}
+html[data-theme=light].sty-apple:is(html,#_#_) :is(.httile,section.tile,.hubtile,.setgroup,.mtxlist,.fabmenu){box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(0,0,0,.06),0 12px 24px -10px rgba(0,0,0,.22)!important}
+html[data-theme=light].sty-apple:is(html,#_#_) :is(.btn,.lbtab,.seg,.chip,.selbtn){box-shadow:inset 0 1px 0 #fff,0 2px 6px rgba(0,0,0,.14)!important}
 /* ===== v1.8.0 Stil „Apple“, zweiter Teil: Symbole, Listen, Formulare, Titel ===== */
 .aic{width:1.2em;height:1.2em;vertical-align:-.22em;display:inline-block;flex:none}
 .aiemo{filter:grayscale(1);opacity:.8}
